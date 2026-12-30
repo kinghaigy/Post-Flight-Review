@@ -1,15 +1,16 @@
 import JSZip from 'jszip'
 import MetricDistribution from './components/MetricDistribution'
 import { type DistributionMetric } from './engine/distribution'
-import { lazy, Suspense, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type PointerEvent, type WheelEvent } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type PointerEvent, type WheelEvent } from 'react'
 import { analyzeFlight } from './engine/analyze'
-import { buildPimpMatrix, clusterThermals, rankPilots, type ThermalCluster } from './engine/cluster'
+import { clusterThermals, rankPilots, type ThermalCluster } from './engine/cluster'
 import { parseIgc } from './engine/igc'
 import {
   defaultSettings,
   phaseColors,
   phaseLabels,
   type AnalysisSettings,
+  type Fix,
   type Flight,
   type FlightAnalysis,
   type FlightPhase,
@@ -34,7 +35,7 @@ const pilotColors = ['#ffd166', '#ff4fa0', '#67c9ff', '#b89aff', '#5ce0d0', '#ff
 const tabs: Array<{ id: Tab; label: string; number: string }> = [
   { id: 'overview', label: 'Flight rankings', number: '01' },
   { id: 'chargers', label: 'Thermal finders', number: '02' },
-  { id: 'pimps', label: 'Pimp matrix', number: '03' },
+  { id: 'pimps', label: 'Pimp leaderboard', number: '03' },
   { id: 'thermals', label: 'Thermal map', number: '04' },
 ]
 const mapWidth = 840
@@ -59,12 +60,13 @@ function unprojectMapPoint(x: number, y: number, zoom: number) {
   }
 }
 
-function initialMapView(clusters: ThermalCluster[]) {
-  const latitude = clusters.reduce((sum, cluster) => sum + cluster.latitude, 0) / clusters.length
-  const longitude = clusters.reduce((sum, cluster) => sum + cluster.longitude, 0) / clusters.length
-  const projected = clusters.map((cluster) => projectMapPoint(cluster.latitude, cluster.longitude, 0))
-  const longitudeSpan = Math.max(...projected.map((point) => point.x)) - Math.min(...projected.map((point) => point.x))
-  const latitudeSpan = Math.max(...projected.map((point) => point.y)) - Math.min(...projected.map((point) => point.y))
+function initialMapView(points: Array<{ latitude: number; longitude: number }>) {
+  const projected = points.map((point) => projectMapPoint(point.latitude, point.longitude, 0))
+  const xs = projected.map((point) => point.x)
+  const ys = projected.map((point) => point.y)
+  const longitudeSpan = Math.max(...xs) - Math.min(...xs)
+  const latitudeSpan = Math.max(...ys) - Math.min(...ys)
+  const { latitude, longitude } = unprojectMapPoint((Math.max(...xs) + Math.min(...xs)) / 2, (Math.max(...ys) + Math.min(...ys)) / 2, 0)
   const fitWidth = longitudeSpan ? (mapWidth - 100) / longitudeSpan : Number.POSITIVE_INFINITY
   const fitHeight = latitudeSpan ? (mapHeight - 100) / latitudeSpan : Number.POSITIVE_INFINITY
   const zoom = Math.max(2, Math.min(18, Math.floor(Math.log2(Math.min(fitWidth, fitHeight)))))
@@ -164,8 +166,10 @@ function SettingsPanel({
     { key: 'rollingClimbWindow', label: 'Rolling climb window', unit: 's', min: 5, max: 90, step: 1 },
     { key: 'steadyClimbThreshold', label: 'Steady climb threshold', unit: '%', min: 10, max: 90, step: 1 },
     { key: 'weakLiftThreshold', label: 'Weak lift threshold', unit: '%', min: 20, max: 100, step: 1 },
-    { key: 'clusterRadius', label: 'Thermal cluster radius', unit: 'm', min: 100, max: 2000, step: 50 },
-    { key: 'chargerWindow', label: 'Charger window', unit: 's', min: 5, max: 90, step: 1 },
+    { key: 'clusterRadius', label: 'Thermal radius', unit: 'm', min: 100, max: 2000, step: 50 },
+    { key: 'thermalSearchTime', label: 'Thermal search time', unit: 's', min: 5, max: 300, step: 5 },
+    { key: 'heightBand', label: 'Height band (of flight height range)', unit: '%', min: 10, max: 200, step: 5 },
+    { key: 'chargerWindow', label: 'Finder window', unit: 's', min: 5, max: 90, step: 1 },
     { key: 'centeringWindow', label: 'Centering window', unit: 's', min: 3, max: 30, step: 1 },
   ]
   return (
@@ -202,6 +206,7 @@ function App() {
   const [selectedCluster, setSelectedCluster] = useState<ThermalCluster | null>(null)
   const [replayCluster, setReplayCluster] = useState<ThermalCluster | null>(null)
   const [timeline, setTimeline] = useState<number | null>(null)
+  const [trackedPilot, setTrackedPilot] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const hasSettingsChanges = (Object.keys(settings) as Array<keyof AnalysisSettings>)
     .some((key) => settings[key] !== pendingSettings[key])
@@ -223,10 +228,21 @@ function App() {
     const comparison = typeof left === 'string' ? left.localeCompare(right as string) : left - (right as number)
     return comparison * (sortAscending ? 1 : -1)
   }), [pilots, sortAscending, sortKey])
-  const minTime = clusters.length ? Math.min(...clusters.map((cluster) => cluster.start)) : 0
-  const maxTime = clusters.length ? Math.max(...clusters.map((cluster) => cluster.end)) : 0
+  const tracked = pilots.find((pilot) => pilot.pilot === trackedPilot) ?? null
+  const mapClusters = tracked
+    ? clusters.filter((cluster) => cluster.joins.some((join) => join.pilot === tracked.pilot))
+    : clusters
+  const minTime = mapClusters.length ? Math.min(...mapClusters.map((cluster) => cluster.start)) : 0
+  const maxTime = mapClusters.length ? Math.max(...mapClusters.map((cluster) => cluster.end)) : 0
   const currentTime = timeline ?? maxTime
-  const visibleClusters = clusters.filter((cluster) => cluster.start <= currentTime)
+  const visibleClusters = mapClusters.filter((cluster) => cluster.start <= currentTime)
+
+  function openTab(tab: Tab, pilot: string | null = null) {
+    setActiveTab(tab)
+    setTrackedPilot(pilot)
+    setSelectedCluster(null)
+    setTimeline(null)
+  }
 
   async function handleFiles(files: File[]) {
     if (!files.length) return
@@ -279,13 +295,13 @@ function App() {
   return (
     <main className="app-shell">
       <aside className="sidebar">
-        <a className="brand" href="#" onClick={(event) => { event.preventDefault(); setActiveTab('overview') }}>
+        <a className="brand" href="#" onClick={(event) => { event.preventDefault(); openTab('overview') }}>
           <span className="brand-mark"><span>↗</span></span><span><b>THERMAL</b><small>FLIGHT REVIEW</small></span>
         </a>
         <div className="side-caption">FLIGHT ANALYSIS</div>
         <nav className="side-nav" aria-label="Dashboard sections">
           {tabs.map((tab) => (
-            <button key={tab.id} type="button" className={activeTab === tab.id ? 'nav-item active' : 'nav-item'} onClick={() => setActiveTab(tab.id)}>
+            <button key={tab.id} type="button" className={activeTab === tab.id ? 'nav-item active' : 'nav-item'} onClick={() => openTab(tab.id)}>
               <span className="nav-number">{tab.number}</span><span>{tab.label}</span>{activeTab === tab.id && <i />}
             </button>
           ))}
@@ -332,7 +348,7 @@ function App() {
                 : activeTab === 'chargers'
                   ? 'Who found the lift first, and who was there with them?'
                   : activeTab === 'pimps'
-                    ? 'Explore the connections between thermal finders and pimps.'
+                    ? 'Who joined lift that someone else found? Pick a pilot to see their track.'
                     : 'Explore shared lift across space, time, and altitude.'}</p>
             </div>
             {flights.length > 0 && <div className="day-stamp"><span>FLIGHT DAY</span><strong>{[...new Set(flights.map((flight) => flight.date).filter(Boolean))].join(' · ') || 'DATE NOT SET'}</strong></div>}
@@ -354,12 +370,12 @@ function App() {
             <>
               <div className="stat-grid">
                 <article className="stat-card"><span className="stat-label">PILOTS</span><strong>{pilots.length.toString().padStart(2, '0')}</strong><small>Across {flights.length} track{flights.length === 1 ? '' : 'logs'}</small><span className="stat-glyph">⌖</span></article>
-                <article className="stat-card"><span className="stat-label">THERMALS</span><strong>{clusters.length.toString().padStart(2, '0')}</strong><small>Shared lift clusters</small><span className="stat-glyph">◉</span></article>
+                <article className="stat-card"><span className="stat-label">THERMALS</span><strong>{clusters.length.toString().padStart(2, '0')}</strong><small>Distinct thermals found</small><span className="stat-glyph">◉</span></article>
                 <article className="stat-card"><span className="stat-label">FLIGHT TIME</span><strong>{formatTime(analyses.reduce((sum, analysis) => sum + analysis.duration, 0))}</strong><small>Combined time in air</small><span className="stat-glyph">◷</span></article>
                 <article className="stat-card accent-card"><span className="stat-label">TOP FINDER</span><strong>{rankings[0]?.pilot ?? '—'}</strong><small>{rankings[0]?.found ?? 0} thermals found</small><span className="stat-glyph">↗</span></article>
               </div>
               <div className="tab-strip" role="tablist" aria-label="Flight analysis views">
-                {tabs.map((tab) => <button key={tab.id} type="button" role="tab" aria-selected={activeTab === tab.id} className={activeTab === tab.id ? 'tab-button selected' : 'tab-button'} onClick={() => setActiveTab(tab.id)}><span>{tab.number}</span>{tab.label}</button>)}
+                {tabs.map((tab) => <button key={tab.id} type="button" role="tab" aria-selected={activeTab === tab.id} className={activeTab === tab.id ? 'tab-button selected' : 'tab-button'} onClick={() => openTab(tab.id)}><span>{tab.number}</span>{tab.label}</button>)}
               </div>
               <MetricGuide />
 
@@ -393,10 +409,12 @@ function App() {
               )}
 
               {activeTab === 'chargers' && <ChargerBoard rankings={rankings} clusters={clusters} />}
-              {activeTab === 'pimps' && <PimpBoard rankings={rankings} clusters={clusters} />}
+              {activeTab === 'pimps' && <PimpBoard rankings={rankings} onPilot={(pilot) => openTab('thermals', pilot)} />}
               {activeTab === 'thermals' && (
                 <ThermalExplorer
-                  clusters={clusters}
+                  pilot={tracked}
+                  onShowAll={() => openTab('thermals')}
+                  clusters={mapClusters}
                   visibleClusters={visibleClusters}
                   selected={selectedCluster}
                   onSelect={setSelectedCluster}
@@ -435,7 +453,7 @@ function MetricGuide() {
             <div><dt>Gliding</dt><dd>Flight time outside the detected search and thermal phases, including travel between thermals.</dd></div>
             <div><dt>Searching</dt><dd>Time before a detected climb where altitude is maintained or gained within the configured search window, up to 3 minutes before the steady climb.</dd></div>
             <div><dt>Steady climbing</dt><dd>Starts when the smoothed climb rate reaches the configured share of that thermal's peak; ends when it falls below the weak-lift threshold after the peak.</dd></div>
-            <div><dt>Weak lift / top</dt><dd>Thermal time after the peak when the smoothed climb rate falls below the weak-lift threshold. It marks weaker lift, not a judgment that the time was wasted.</dd></div>
+            <div><dt>Weak lift / top</dt><dd>Thermal time after the peak when the smoothed climb rate falls below the weak-lift threshold, plus time spent circling on top with little sink before gliding off. It marks weaker lift, not a judgment that the time was wasted.</dd></div>
           </dl>
         </section>
         <section>
@@ -443,8 +461,8 @@ function MetricGuide() {
           <dl>
             <div><dt>Average climb</dt><dd>Time-weighted vertical speed across detected thermal intervals, in metres per second.</dd></div>
             <div><dt>Centering</dt><dd>A 0–100 score based on how much the rolling climb rate varies within thermals; higher means more consistent lift, not a measure of how circular the GPS track is.</dd></div>
-            <div><dt>Finder / charger</dt><dd>Pilots who enter a cluster first or within the configured charger window. Later arrivals count as pimps; charger credits count the early pilots in those clusters.</dd></div>
-            <div><dt>Thermal cluster</dt><dd>Same-day thermals grouped when they overlap in time or start within 10 minutes and are within the configured distance radius.</dd></div>
+            <div><dt>Finder / charger</dt><dd>The first pilot to start steady climbing in a thermal, plus anyone starting within the finder window after them. Later arrivals are pimps; charger credits count the finders of the thermals they joined.</dd></div>
+            <div><dt>Thermal</dt><dd>When a pilot starts climbing, they join an existing thermal if a pilot was climbing or in weak lift on top there, within the thermal radius and height band, during the search time. The height band is a share of the joining pilot's highest-to-lowest flight height, centred on their height (50% means ±25%). Otherwise it is a new thermal. This chain of pilots counts as one thermal, and each pilot counts once in it.</dd></div>
           </dl>
         </section>
       </div>
@@ -465,34 +483,31 @@ function ChargerBoard({ rankings, clusters }: { rankings: ReturnType<typeof rank
           </article>
         ))}</div>
       )}
-      <div className="rank-insight"><span>✦</span><p>Finders are the pilots who entered a shared thermal first—or joined within the charger window.</p><strong>{clusters.filter((cluster) => cluster.chargers.length === 1).length} SOLO FIND THERMALS</strong></div>
+      <div className="rank-insight"><span>✦</span><p>Finders are the pilots who started climbing in a thermal first—or within the finder window of the first.</p><strong>{clusters.filter((cluster) => cluster.joins.length === 1).length} SOLO FIND THERMALS</strong></div>
     </section>
   )
 }
 
-function PimpBoard({ rankings, clusters }: { rankings: ReturnType<typeof rankPilots>; clusters: ThermalCluster[] }) {
-  const pilots = rankings.map((ranking) => ranking.pilot)
-  const matrix = buildPimpMatrix(clusters, pilots)
-  const max = Math.max(1, ...matrix.flat())
+function PimpBoard({ rankings, onPilot }: { rankings: ReturnType<typeof rankPilots>; onPilot: (pilot: string) => void }) {
   const pimps = rankings.filter((ranking) => ranking.joined > 0).sort((a, b) => b.joined - a.joined || b.pimped - a.pimped)
   return (
-    <div className="pimp-layout">
-      <section className="panel ranking-panel pimp-leaderboard">
-        <div className="panel-heading"><div><span className="eyebrow">LATE ARRIVALS</span><h2>Top pimps</h2><p className="panel-subtitle">Who joined another pilot's lift?</p></div><span className="panel-meta">{pimps.length} PILOTS</span></div>
-        {!pimps.length ? <EmptyNotice title="No pimps yet" text="Pimps appear when pilots join a cluster after the charger window." /> : <div className="rank-list">{pimps.map((pilot, index) => <article className="rank-row" key={pilot.pilot}><span className="rank-large">{String(index + 1).padStart(2, '0')}</span><span className="rank-medal">↘</span><div className="rank-name"><strong>{pilot.pilot}</strong><small>{pilot.pimped} charger credits</small></div><strong className="rank-count">{pilot.joined}<small> joined</small></strong></article>)}</div>}
-      </section>
-      <section className="panel matrix-panel">
-        <div className="panel-heading"><div><span className="eyebrow">PILOT-TO-PILOT</span><h2>The pimp matrix</h2><p className="panel-subtitle">Rows follow the pilot; columns credit each charger.</p></div><span className="panel-meta">PIMP → CHARGER</span></div>
-        {!pilots.length ? <EmptyNotice title="The matrix is empty" text="Upload flights with shared thermals to compare pilot pairs." /> : (
-          <div className="matrix-scroll"><table className="pimp-matrix"><thead><tr><th>PIMP ↓</th>{pilots.map((pilot) => <th key={pilot} title={pilot}>{pilot}</th>)}</tr></thead><tbody>{pilots.map((pimp, row) => <tr key={pimp}><th>{pimp}</th>{pilots.map((charger, column) => <td key={charger} className={pimp === charger ? 'diagonal' : ''} style={pimp !== charger && matrix[row][column] ? { background: `rgba(103, 201, 255, ${0.16 + matrix[row][column] / max * 0.36})`, color: 'var(--text)' } : undefined}>{pimp === charger ? '—' : matrix[row][column] || '·'}</td>)}</tr>)}</tbody></table></div>
-        )}
-        <div className="matrix-caption"><span>FEWER</span><i /><i /><i /><i /><span>MORE SHARED LIFTS</span></div>
-      </section>
-    </div>
+    <section className="panel ranking-panel">
+      <div className="panel-heading"><div><span className="eyebrow">LATE ARRIVALS</span><h2>Top pimps</h2><p className="panel-subtitle">Who joined another pilot's lift? Click a name to see their track and thermals.</p></div><span className="panel-meta">{pimps.length} PILOTS</span></div>
+      {!pimps.length ? <EmptyNotice title="No pimps yet" text="Pimps appear when pilots join a thermal after the finder window." /> : (
+        <div className="rank-list">{pimps.map((pilot, index) => (
+          <article className="rank-row" key={pilot.pilot}>
+            <span className="rank-large">{String(index + 1).padStart(2, '0')}</span><span className="rank-medal">↘</span><div className="rank-name"><button className="pilot-link" type="button" onClick={() => onPilot(pilot.pilot)}>{pilot.pilot}</button><small>{pilot.pimped} charger credits</small></div>
+            <div className="rank-meter"><span style={{ width: `${Math.max(5, pilot.joined / pimps[0].joined * 100)}%` }} /></div><strong className="rank-count">{pilot.joined}<small> joined</small></strong>
+          </article>
+        ))}</div>
+      )}
+    </section>
   )
 }
 
 function ThermalExplorer({
+  pilot,
+  onShowAll,
   clusters,
   visibleClusters,
   selected,
@@ -503,6 +518,8 @@ function ThermalExplorer({
   onTimeline,
   onReplay,
 }: {
+  pilot: PilotSummary | null
+  onShowAll: () => void
   clusters: ThermalCluster[]
   visibleClusters: ThermalCluster[]
   selected: ThermalCluster | null
@@ -513,33 +530,44 @@ function ThermalExplorer({
   onTimeline: (time: number) => void
   onReplay: (cluster: ThermalCluster) => void
 }) {
-  const current = selected && visibleClusters.some((cluster) => cluster.id === selected.id) ? selected : null
+  const current = visibleClusters.find((cluster) => cluster.id === selected?.id) ?? null
+  const panel = useRef<HTMLElement>(null)
+  const pilotName = pilot?.pilot
+  useEffect(() => {
+    if (pilotName) panel.current?.scrollIntoView({ block: 'start' })
+  }, [pilotName])
+  const tracks = pilot?.flights.map((analysis) => analysis.flight) ?? []
+  const points = [...clusters, ...tracks.flatMap((flight) => sampleFixes(flight.fixes))]
   return (
-    <section className="panel thermal-panel">
-      <div className="panel-heading"><div><span className="eyebrow">SPATIAL & TEMPORAL OVERVIEW</span><h2>Where the lift gathered</h2><p className="panel-subtitle">Select a thermal to inspect its pilots or replay the climb in 3D.</p></div><span className="panel-meta">{visibleClusters.length} / {clusters.length} CLUSTERS</span></div>
-      {!clusters.length ? <EmptyNotice title="No shared lift to plot" text="Once thermals are identified, their positions and shared pilots appear here." /> : (
+    <section className="panel thermal-panel" ref={panel}>
+      <div className="panel-heading"><div><span className="eyebrow">{pilot ? 'PILOT TRACK' : 'SPATIAL & TEMPORAL OVERVIEW'}</span><h2>{pilot ? pilot.pilot : 'Where the lift gathered'}</h2><p className="panel-subtitle">{pilot ? 'Gold markers: thermals they found. Pink: thermals they pimped. Click one to see who joined.' : 'Select a thermal to inspect its pilots or replay the climb in 3D.'}</p>{pilot && <button className="quiet-button" type="button" onClick={onShowAll}>← Show all thermals</button>}</div><span className="panel-meta">{visibleClusters.length} / {clusters.length} THERMALS</span></div>
+      {!points.length ? <EmptyNotice title="No shared lift to plot" text="Once thermals are identified, their positions and shared pilots appear here." /> : (
         <>
           <div className="map-and-detail">
             <div className="thermal-map">
-              <div className="map-label"><span>THERMAL CLUSTER MAP</span><span>● {visibleClusters.length} VISIBLE</span></div>
-              <ZoomableThermalMap key={clusters.map((cluster) => `${cluster.id}:${cluster.latitude}:${cluster.longitude}`).join('|')} clusters={clusters} visibleClusters={visibleClusters} selected={selected} onSelect={onSelect} />
-              <div className="map-foot"><span>◎ {clusters.length > 1 ? `${clusters.length} lift clusters across the day` : 'Cluster positions from IGC tracklogs'}</span><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a></div>
+              <div className="map-label"><span>{pilot ? '2D TRACK' : 'THERMAL MAP'}</span><span>● {visibleClusters.length} VISIBLE</span></div>
+              <ZoomableThermalMap key={`${pilotName ?? ''}|${clusters.map((cluster) => `${cluster.id}:${cluster.latitude}:${cluster.longitude}`).join('|')}`} fitPoints={points} tracks={tracks} pilot={pilotName} visibleClusters={visibleClusters} selected={current} onSelect={onSelect} />
+              <div className="map-foot">{pilot
+                ? <span>{phaseOrder.map((phase) => <span className="track-key" key={phase}><i style={{ background: phaseColors[phase] }} />{phaseLabels[phase]}</span>)}</span>
+                : <span>◎ {clusters.length} thermals across the day</span>}<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a></div>
             </div>
             <aside className="thermal-detail">
               {current ? <>
-                <span className="eyebrow">THERMAL CLUSTER</span><h3>{timeOfDay(current.start)} <small>UTC</small></h3><p className="detail-coordinate">{current.latitude.toFixed(4)}° N&nbsp; · &nbsp;{current.longitude.toFixed(4)}° E</p>
-                <div className="thermal-stat"><span>PILOTS IN LIFT</span><strong>{current.thermals.length}</strong></div><div className="thermal-stat"><span>PEAK CLIMB</span><strong>{current.peakClimb.toFixed(2)} <small>m/s</small></strong></div>
-                <div className="participant-group"><span>CHARGERS</span>{current.chargers.length ? current.chargers.map((pilot) => <span className="participant-chip charger-chip" key={pilot}>✦ {pilot}</span>) : <small>—</small>}</div>
-                <div className="participant-group"><span>PIMPS</span>{current.pimps.length ? current.pimps.map((pilot) => <span className="participant-chip" key={pilot}>↘ {pilot}</span>) : <small>—</small>}</div>
+                <span className="eyebrow">THERMAL</span><h3>{timeOfDay(current.joins[0].time)} <small>UTC</small></h3><p className="detail-coordinate">{Math.abs(current.latitude).toFixed(4)}° {current.latitude < 0 ? 'S' : 'N'}&nbsp; · &nbsp;{Math.abs(current.longitude).toFixed(4)}° {current.longitude < 0 ? 'W' : 'E'}</p>
+                <div className="thermal-stat"><span>PILOTS IN LIFT</span><strong>{current.joins.length}</strong></div><div className="thermal-stat"><span>PEAK CLIMB</span><strong>{current.peakClimb.toFixed(2)} <small>m/s</small></strong></div>
+                <div className="participant-group"><span>FOUND BY</span>{current.joins.filter((join) => join.finder).map((join) => <span className="participant-chip charger-chip" key={join.pilot} aria-current={join.pilot === pilotName || undefined}>✦ {join.pilot} · {timeOfDay(join.time)}</span>)}</div>
+                <div className="participant-group"><span>JOINED AFTERWARDS</span>{current.pimps.length
+                  ? <ol className="join-order">{current.joins.filter((join) => !join.finder).map((join) => <li key={join.pilot} aria-current={join.pilot === pilotName || undefined}>{join.pilot}<small>{timeOfDay(join.time)} · +{formatTime(join.time - current.joins[0].time)}</small></li>)}</ol>
+                  : <small>Nobody</small>}</div>
                 <button className="primary-button replay-launch" type="button" onClick={() => onReplay(current)}>Watch 3D replay <span>↗</span></button>
-              </> : <div className="detail-placeholder"><span>◎</span><strong>Select a thermal</strong><p>Choose a marker on the map to see its pilots and climb.</p></div>}
+              </> : <div className="detail-placeholder"><span>◎</span><strong>Select a thermal</strong><p>Choose a marker on the map to see who found and joined it.</p></div>}
             </aside>
           </div>
           <div className="timeline-control"><div className="timeline-title"><span>DAY TIMELINE</span><strong>{timeOfDay(timeline)}</strong><small>UTC</small></div>
-            <input aria-label="Filter thermal clusters by time" className="range-input" type="range" min={minTime} max={Math.max(minTime + 1, maxTime)} value={timeline} onChange={(event) => onTimeline(Number(event.target.value))} />
+            <input aria-label="Filter thermals by time" className="range-input" type="range" min={minTime} max={Math.max(minTime + 1, maxTime)} value={timeline} onChange={(event) => onTimeline(Number(event.target.value))} />
             <div className="range-caption"><span>{timeOfDay(minTime)}</span><span>{timeOfDay(maxTime)}</span></div>
           </div>
-          <div className="thermal-list">{visibleClusters.slice().sort((a, b) => a.start - b.start).map((cluster) => <button className={selected?.id === cluster.id ? 'thermal-chip active' : 'thermal-chip'} type="button" key={cluster.id} onClick={() => onSelect(cluster)}><i />{timeOfDay(cluster.start)}<span>{cluster.thermals.length} pilots</span><b>{cluster.peakClimb.toFixed(1)} m/s</b></button>)}</div>
+          <div className="thermal-list">{visibleClusters.slice().sort((a, b) => a.joins[0].time - b.joins[0].time).map((cluster) => <button className={selected?.id === cluster.id ? 'thermal-chip active' : 'thermal-chip'} type="button" key={cluster.id} onClick={() => onSelect(cluster)}><i />{timeOfDay(cluster.joins[0].time)}<span>{cluster.joins.length} pilots</span><b>{cluster.peakClimb.toFixed(1)} m/s</b></button>)}</div>
           <p className="thermal-local-note"><span>↗</span> Flight data stays in your browser. The map uses free OpenStreetMap tiles and needs an internet connection; no API key is required.</p>
         </>
       )}
@@ -547,18 +575,27 @@ function ThermalExplorer({
   )
 }
 
+function sampleFixes(fixes: Fix[]) {
+  const step = Math.max(1, Math.ceil(fixes.length / 2000))
+  return fixes.filter((_, index) => index % step === 0 || index === fixes.length - 1)
+}
+
 function ZoomableThermalMap({
-  clusters,
+  fitPoints,
+  tracks,
+  pilot,
   visibleClusters,
   selected,
   onSelect,
 }: {
-  clusters: ThermalCluster[]
+  fitPoints: Array<{ latitude: number; longitude: number }>
+  tracks: Flight[]
+  pilot?: string
   visibleClusters: ThermalCluster[]
   selected: ThermalCluster | null
   onSelect: (cluster: ThermalCluster) => void
 }) {
-  const view = initialMapView(clusters)
+  const view = initialMapView(fitPoints)
   const [center, setCenter] = useState({ latitude: view.latitude, longitude: view.longitude })
   const [zoom, setZoom] = useState(view.zoom)
   const svgRef = useRef<SVGSVGElement>(null)
@@ -579,9 +616,26 @@ function ZoomableThermalMap({
       })
     }
   }
+  const toMap = ({ latitude, longitude }: { latitude: number; longitude: number }) => {
+    const point = projectMapPoint(latitude, longitude, zoom)
+    return { x: point.x - originX, y: point.y - originY }
+  }
   const points = visibleClusters.map((cluster) => {
-    const point = projectMapPoint(cluster.latitude, cluster.longitude, zoom)
-    return { cluster, x: point.x - originX, y: point.y - originY }
+    const join = cluster.joins.find((item) => item.pilot === pilot)
+    return { cluster, join, ...toMap(join ?? cluster) }
+  })
+  // One polyline per run of the same flight phase, sharing end points so the track stays continuous.
+  const segments = tracks.flatMap((flight) => {
+    const runs: Array<{ key: string; phase: FlightPhase; path: string[] }> = []
+    sampleFixes(flight.fixes).forEach((fix, index) => {
+      const { x, y } = toMap(fix)
+      const point = `${x.toFixed(1)},${y.toFixed(1)}`
+      const phase = fix.phase ?? 'gliding'
+      const run = runs[runs.length - 1]
+      run?.path.push(point)
+      if (run?.phase !== phase) runs.push({ key: `${flight.id}-${index}`, phase, path: [point] })
+    })
+    return runs
   })
 
   function changeZoom(amount: number) {
@@ -615,11 +669,21 @@ function ZoomableThermalMap({
     <div className="map-canvas">
       <svg ref={svgRef} viewBox={`0 0 ${mapWidth} ${mapHeight}`} role="img" aria-label="Zoomable OpenStreetMap showing thermal clusters" onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={() => { drag.current = null }} onPointerCancel={() => { drag.current = null }} onWheel={handleWheel}>
         {tiles.map((tile) => <image key={tile.key} href={tile.url} x={tile.x} y={tile.y} width={tileSize} height={tileSize} />)}
-        {points.map(({ cluster, x, y }) => <g key={cluster.id} className="map-marker" role="button" tabIndex={0} aria-label={`Thermal cluster with ${cluster.thermals.length} pilots, ${timeOfDay(cluster.start)}`} onClick={() => onSelect(cluster)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(cluster) } }}>
-          <circle cx={x} cy={y} r="30" fill="transparent" pointerEvents="all" />
-          <circle cx={x} cy={y} r={selected?.id === cluster.id ? 24 : 16 + Math.min(12, cluster.thermals.length * 3)} fill="#ff4fa0" fillOpacity=".22" stroke={selected?.id === cluster.id ? '#ffd166' : '#c71f70'} strokeWidth="2" strokeOpacity=".9" />
-          <circle cx={x} cy={y} r="6" fill={selected?.id === cluster.id ? '#ffd166' : '#c71f70'} stroke="#fff" strokeWidth="1.5" /><text x={x + 17} y={y - 12}>{timeOfDay(cluster.start)}</text><title>{cluster.chargers.join(', ')}{cluster.pimps.length ? ` · ${cluster.pimps.join(', ')}` : ''}</title>
+        {segments.map((segment) => <g key={segment.key} fill="none" strokeLinejoin="round" strokeLinecap="round" pointerEvents="none">
+          <polyline points={segment.path.join(' ')} stroke="#080f24" strokeWidth="4" strokeOpacity=".75" />
+          <polyline points={segment.path.join(' ')} stroke={phaseColors[segment.phase]} strokeWidth="2" />
         </g>)}
+        {points.map(({ cluster, join, x, y }) => {
+          const color = join?.finder ? '#ffd166' : '#c71f70'
+          const active = selected?.id === cluster.id
+          const time = timeOfDay(join?.time ?? cluster.joins[0].time)
+          const role = join ? `, ${join.finder ? 'found' : 'pimped'} by ${join.pilot}` : ''
+          return <g key={cluster.id} className="map-marker" role="button" tabIndex={0} aria-label={`Thermal with ${cluster.joins.length} pilots, ${time}${role}`} onClick={() => onSelect(cluster)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(cluster) } }}>
+            <circle cx={x} cy={y} r={pilot ? 14 : 30} fill="transparent" pointerEvents="all" />
+            <circle cx={x} cy={y} r={pilot ? (active ? 14 : 10) : active ? 24 : 16 + Math.min(12, cluster.joins.length * 3)} fill={pilot ? color : '#ff4fa0'} fillOpacity=".25" stroke={active ? '#ffd166' : color} strokeWidth="2" />
+            <circle cx={x} cy={y} r="6" fill={!pilot && active ? '#ffd166' : color} stroke={active ? '#080f24' : '#fff'} strokeWidth={active ? 2.5 : 1.5} /><text x={x + 13} y={y - 10}>{time}</text><title>{cluster.joins.map((item) => item.pilot).join(' → ')}</title>
+          </g>
+        })}
       </svg>
       <div className="map-controls" aria-label="Map zoom controls">
         <button type="button" aria-label="Zoom in" onClick={() => changeZoom(1)}>+</button>

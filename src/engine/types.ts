@@ -59,6 +59,8 @@ export interface AnalysisSettings {
   weakLiftThreshold: number
   clusterRadius: number
   chargerWindow: number
+  thermalSearchTime: number
+  heightBand: number
   centeringWindow: number
 }
 
@@ -69,6 +71,8 @@ export const defaultSettings: AnalysisSettings = {
   weakLiftThreshold: 70,
   clusterRadius: 500,
   chargerWindow: 20,
+  thermalSearchTime: 20,
+  heightBand: 50,
   centeringWindow: 30,
 }
 

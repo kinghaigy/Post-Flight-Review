@@ -50,6 +50,25 @@ function findThermalRanges(fixes: Fix[], settings: AnalysisSettings): Array<[num
   return ranges
 }
 
+// A pilot who keeps circling without much sink after a climb is still waiting on top, not gliding.
+function markWaiting(fixes: Fix[], end: number, limit: number): number {
+  let last = end
+  for (let index = end + 1; index < limit; index += 1) {
+    let turn = 0
+    let climb = 0
+    let duration = 0
+    for (let cursor = index; cursor >= 0 && fixes[cursor].time >= fixes[index].time - 20; cursor -= 1) {
+      turn += fixes[cursor].turnRate * fixes[cursor].dt
+      climb += fixes[cursor].climbRate * fixes[cursor].dt
+      duration += fixes[cursor].dt
+    }
+    if (Math.abs(turn) < 180 || climb / duration < -0.5) break
+    fixes[index].phase = 'topping'
+    last = index
+  }
+  return last
+}
+
 export function analyzeFlight(flight: Flight, settings: AnalysisSettings): FlightAnalysis {
   const fixes = flight.fixes.map((fix) => ({ ...fix, phase: 'gliding' as FlightPhase }))
   const ranges = findThermalRanges(fixes, settings)
@@ -60,7 +79,7 @@ export function analyzeFlight(flight: Flight, settings: AnalysisSettings): Fligh
   let centeringWeighted = 0
   let centeringSeconds = 0
 
-  for (const [start, end] of ranges) {
+  for (const [rangeIndex, [start, end]] of ranges.entries()) {
     const rates = fixes.slice(start, end + 1).map((_, offset) =>
       rollingAverage(fixes, start + offset, settings.rollingClimbWindow))
     const peakClimb = Math.max(...rates)
@@ -112,7 +131,7 @@ export function analyzeFlight(flight: Flight, settings: AnalysisSettings): Fligh
       averageClimb,
       centeringScore,
     })
-    previousThermalEnd = fixes[end].time
+    previousThermalEnd = fixes[markWaiting(fixes, end, ranges[rangeIndex + 1]?.[0] ?? fixes.length)].time
   }
 
   const durations = Object.fromEntries(phases.map((phase) => [phase, 0])) as Record<FlightPhase, number>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { analyzeFlight } from './analyze'
-import { buildPimpMatrix, clusterThermals } from './cluster'
+import { clusterThermals, rankPilots } from './cluster'
 import { parseIgc } from './igc'
 import { defaultSettings, type Flight, type Thermal } from './types'
 
@@ -50,6 +50,25 @@ function thermalFlight(pilot: string): Flight {
     }
   })
   return { id: pilot, fileName: `${pilot}.igc`, pilot, date: '2025-06-01', fixes }
+}
+
+function makeAnalysis(pilot: string, start: number, end: number, latitude = 45, date = '2025-06-01') {
+  const fixes = Array.from({ length: end - start + 1 }, (_, index) => ({
+    ...thermalFlight(pilot).fixes[0],
+    time: start + index,
+    latitude,
+    longitude: 7,
+    phase: 'climbing' as const,
+  }))
+  return {
+    flight: { id: `${pilot}-flight`, fileName: `${pilot}.igc`, pilot, date, fixes },
+    thermals: [{ ...makeThermal(`${pilot}-${start}`, pilot, start, latitude), end, date }],
+    durations: { gliding: 0, searching: 0, climbing: 1, topping: 0 },
+    percentages: { gliding: 0, searching: 0, climbing: 100, topping: 0 },
+    averageClimb: 1,
+    centeringScore: 80,
+    duration: 1,
+  }
 }
 
 describe('IGC parser', () => {
@@ -138,6 +157,18 @@ describe('flight analysis and thermal attribution', () => {
     expect(analysis.thermals[0].centeringScore).toBeLessThanOrEqual(100)
   })
 
+  it('counts circling on top in near-zero lift as weak lift until the pilot glides off', () => {
+    const flight = thermalFlight('Waiter')
+    const last = flight.fixes[flight.fixes.length - 1]
+    for (let step = 1; step <= 180; step += 1) {
+      const gliding = step > 120
+      flight.fixes.push({ ...last, time: last.time + step, climbRate: gliding ? -1.2 : -0.1, turnRate: gliding ? 0 : 20 })
+    }
+    const { fixes } = analyzeFlight(flight, defaultSettings).flight
+    expect(fixes[last.time + 100].phase).toBe('topping')
+    expect(fixes[last.time + 170].phase).toBe('gliding')
+  })
+
   it('recognizes a sustained positive climb even without circling', () => {
     const flight = thermalFlight('Straight climber')
     flight.fixes.forEach((fix, index) => {
@@ -148,40 +179,62 @@ describe('flight analysis and thermal attribution', () => {
     expect(analyzeFlight(flight, defaultSettings).thermals.length).toBeGreaterThan(0)
   })
 
-  it('credits all timely chargers and each charger for late joins', () => {
-    const analyses = ['A', 'B', 'C'].map((pilot, index) => ({
-      flight: { id: pilot, fileName: `${pilot}.igc`, pilot, date: '2025-06-01', fixes: [] },
-      thermals: [makeThermal(`${pilot}-thermal`, pilot, index === 0 ? 0 : index === 1 ? 10 : 50)],
-      durations: { gliding: 1, searching: 0, climbing: 0, topping: 0 },
-      percentages: { gliding: 100, searching: 0, climbing: 0, topping: 0 },
-      averageClimb: 0,
-      centeringScore: 0,
-      duration: 1,
-    }))
+  it('chains pilots into one thermal and splits finders from pimps', () => {
+    // D arrives after A and B have left, linked only through C.
+    const analyses = [
+      makeAnalysis('D', 350, 400),
+      makeAnalysis('A', 0, 200),
+      makeAnalysis('C', 150, 380),
+      makeAnalysis('B', 15, 100),
+    ]
     const clusters = clusterThermals(analyses, defaultSettings)
     expect(clusters).toHaveLength(1)
     expect(clusters[0].chargers).toEqual(['A', 'B'])
-    expect(clusters[0].pimps).toEqual(['C'])
-    expect(buildPimpMatrix(clusters, ['A', 'B', 'C'])).toEqual([
-      [0, 0, 0],
-      [0, 0, 0],
-      [1, 1, 0],
-    ])
+    expect(clusters[0].joins.map((join) => join.pilot)).toEqual(['A', 'B', 'C', 'D'])
+    expect(rankPilots(analyses, clusters).find((ranking) => ranking.pilot === 'D')).toMatchObject({ found: 0, joined: 1, pimped: 2 })
   })
 
-  it('keeps distant or different-day thermals in separate clusters', () => {
-    const first = makeThermal('first', 'A', 0)
-    const later = makeThermal('later', 'B', 7200)
-    const otherDay = { ...makeThermal('other-day', 'C', 30), date: '2025-06-02' }
-    const analyses = [first, later, otherDay].map((thermal) => ({
-      flight: { id: thermal.flightId, fileName: `${thermal.pilot}.igc`, pilot: thermal.pilot, date: thermal.date, fixes: [] },
-      thermals: [thermal],
-      durations: { gliding: 1, searching: 0, climbing: 0, topping: 0 },
-      percentages: { gliding: 100, searching: 0, climbing: 0, topping: 0 },
-      averageClimb: 0,
-      centeringScore: 0,
-      duration: 1,
-    }))
-    expect(clusterThermals(analyses, defaultSettings)).toHaveLength(3)
+  it('counts a pilot once when they re-enter the same thermal', () => {
+    const first = makeAnalysis('A', 0, 100)
+    const again = makeAnalysis('A', 115, 200)
+    const analyses = [{
+      ...first,
+      flight: { ...first.flight, fixes: [...first.flight.fixes, ...again.flight.fixes] },
+      thermals: [...first.thermals, ...again.thermals],
+    }]
+    const clusters = clusterThermals(analyses, defaultSettings)
+    expect(clusters).toHaveLength(1)
+    expect(clusters[0].joins).toHaveLength(1)
+    expect(rankPilots(analyses, clusters)[0]).toMatchObject({ found: 1, joined: 0 })
+  })
+
+  it('starts a new thermal when nobody is nearby within the search time', () => {
+    const clusters = clusterThermals([
+      makeAnalysis('A', 0, 100),
+      makeAnalysis('B', 125, 200),
+      makeAnalysis('C', 50, 100, 45.02),
+      makeAnalysis('D', 50, 100, 45, '2025-06-02'),
+    ], defaultSettings)
+    expect(clusters).toHaveLength(4)
+  })
+
+  it('links pilots to someone waiting in weak lift on top, even after their thermal ends', () => {
+    const waiting = makeAnalysis('A', 0, 300)
+    waiting.flight.fixes.filter((fix) => fix.time > 20).forEach((fix) => Object.assign(fix, { phase: 'topping' }))
+    waiting.thermals[0].end = 100
+    expect(clusterThermals([waiting, makeAnalysis('B', 250, 280)], defaultSettings)).toHaveLength(1)
+  })
+
+  it('ignores pilots outside the height band', () => {
+    // Each flight spans 0–1000 m, so the default band reaches ±250 m.
+    const atHeight = (pilot: string, start: number, altitude: number) => {
+      const analysis = makeAnalysis(pilot, start, start + 100)
+      analysis.flight.fixes.forEach((fix) => { fix.altitude = altitude })
+      const landed = analysis.flight.fixes[0]
+      analysis.flight.fixes.push({ ...landed, time: 1000, altitude: 0 }, { ...landed, time: 1001, altitude: 1000 })
+      return analysis
+    }
+    const clusters = clusterThermals([atHeight('A', 0, 500), atHeight('B', 30, 740), atHeight('C', 60, 200)], defaultSettings)
+    expect(clusters.map((cluster) => cluster.joins.map((join) => join.pilot))).toEqual([['A', 'B'], ['C']])
   })
 })
