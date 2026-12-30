@@ -190,7 +190,13 @@ function App() {
       if (loaded.length) {
         setFlights((current) => {
           const existing = new Set(current.map((flight) => `${flight.fileName}-${flight.pilot}`))
-          return [...current, ...loaded.filter((flight) => !existing.has(`${flight.fileName}-${flight.pilot}`))]
+          const additions = loaded.filter((flight) => {
+            const key = `${flight.fileName}-${flight.pilot}`
+            if (existing.has(key)) return false
+            existing.add(key)
+            return true
+          })
+          return [...current, ...additions]
         })
         setActiveTab('overview')
       }
@@ -248,7 +254,14 @@ function App() {
           <div><span className="breadcrumb">FLIGHT ANALYSIS</span><span className="breadcrumb-divider">/</span><strong>{tabs.find((tab) => tab.id === activeTab)?.label}</strong></div>
           <div className="topbar-actions">
             <span className="session-state"><i />{flights.length ? `${flights.length} FLIGHT${flights.length === 1 ? '' : 'S'} LOADED` : 'READY TO ANALYZE'}</span>
-            {flights.length > 0 && <button className="quiet-button" type="button" onClick={() => { setFlights([]); setSelectedCluster(null) }}>Clear flights</button>}
+            {flights.length > 0 && <button className="quiet-button" type="button" onClick={() => {
+              setFlights([])
+              setSelectedPilot(null)
+              setSelectedCluster(null)
+              setReplayCluster(null)
+              setTimeline(null)
+              setActiveTab('overview')
+            }}>Clear flights</button>}
             <button className="upload-button" type="button" onClick={() => fileInput.current?.click()}><span>＋</span> Add flights</button>
             <input ref={fileInput} className="visually-hidden" type="file" accept=".igc,.zip" multiple onChange={onInputChange} />
           </div>
