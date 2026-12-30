@@ -94,6 +94,17 @@ describe('IGC parser', () => {
     expect(parseIgc(content, 'tracks/pilot-flight.igc').pilot).toBe('pilot flight')
   })
 
+  it.each(['HFPLTPILOT', 'HFPLTPILOTINCHARGE', 'HFPLT', 'HOPLTPILOT', 'HPPLTPILOT'])('reads a nonempty %s header before falling back to the filename', (header) => {
+    const latitude = encodedCoordinate(45, 2)
+    const content = [
+      'HFPLTPILOTINCHARGE: ',
+      `${header}: Sample Pilot`,
+      igcRecord('120000', latitude, encodedCoordinate(7, 3)),
+      igcRecord('120001', latitude, encodedCoordinate(7.00003, 3)),
+    ].join('\n')
+    expect(parseIgc(content, 'fallback.igc').pilot).toBe('Sample Pilot')
+  })
+
   it('uses real variable fix intervals for speed and climb rate', () => {
     const latitude = encodedCoordinate(45, 2)
     const content = [

@@ -9,7 +9,11 @@ npm install
 npm run dev
 ```
 
-Drop one or more IGC files or ZIP archives onto the dashboard, or use **Add flights**. ZIP archives are searched for `.igc` files. The analysis settings recalculate phase metrics and thermal attribution immediately. Select a pilot for a flight barogram, or select a thermal to inspect its participants and open the 3D replay.
+Drop one or more IGC files or ZIP archives onto the dashboard, or use **Add flights**. ZIP archives are searched for `.igc` files. Adjust analysis settings, then click **Recalculate statistics** to apply them to phase metrics, thermal attribution, and distributions. Until then, statistics (including newly loaded flights) use the previously applied settings. Select a pilot for a flight barogram, or select a thermal to inspect its participants and open the 3D replay.
+
+On the first page, choose a metric to see its histogram across pilots and sort the pilot list by that metric. **Ascending** and **Descending** control the sort direction. Click a pilot name to highlight their exact value on the distribution; the adjacent arrow opens their barogram. Each pilot contributes one value, combining their loaded flights. Phase percentages are weighted by flight time, and climb and centering summaries are weighted by thermal duration.
+
+On desktop, the sidebar scrolls independently when analysis settings exceed the window height; scrolling over it does not scroll the main page.
 
 ## Analysis
 

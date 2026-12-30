@@ -1,4 +1,6 @@
 import JSZip from 'jszip'
+import MetricDistribution from './components/MetricDistribution'
+import { type DistributionMetric } from './engine/distribution'
 import { lazy, Suspense, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type PointerEvent, type WheelEvent } from 'react'
 import { analyzeFlight } from './engine/analyze'
 import { buildPimpMatrix, clusterThermals, rankPilots, type ThermalCluster } from './engine/cluster'
@@ -25,7 +27,7 @@ type PilotSummary = {
   duration: number
   flights: FlightAnalysis[]
 }
-type SortKey = 'pilot' | FlightPhase | 'averageClimb' | 'centeringScore'
+type SortKey = 'pilot' | DistributionMetric
 
 const phaseOrder: FlightPhase[] = ['gliding', 'searching', 'climbing', 'topping']
 const pilotColors = ['#f0b34c', '#59b997', '#77a9fa', '#e87979', '#bd91e8', '#55c6cf', '#ef8cbb']
@@ -148,9 +150,13 @@ async function readFiles(files: File[]): Promise<{ flights: Flight[]; failures: 
 function SettingsPanel({
   settings,
   onChange,
+  onRecalculate,
+  hasChanges,
 }: {
   settings: AnalysisSettings
   onChange: (settings: AnalysisSettings) => void
+  onRecalculate: () => void
+  hasChanges: boolean
 }) {
   const [open, setOpen] = useState(false)
   const controls: Array<{ key: keyof AnalysisSettings; label: string; unit: string; min: number; max: number; step: number }> = [
@@ -165,14 +171,17 @@ function SettingsPanel({
   return (
     <section className={`settings-panel ${open ? 'is-open' : ''}`}>
       <button className="settings-toggle" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="settings-icon">⌘</span><span><strong>Analysis settings</strong><small>Adjust flight scoring</small></span><span className="chevron">{open ? '−' : '+'}</span>
+        <span className="settings-icon">⌘</span><span><strong>Analysis settings</strong><small>{hasChanges ? 'Changes not applied' : 'Adjust flight scoring'}</small></span><span className="chevron">{open ? '−' : '+'}</span>
       </button>
       {open && <div className="settings-fields">{controls.map((control) => (
         <label className="setting-control" key={control.key}>
           <span>{control.label}<b>{settings[control.key]}{control.unit}</b></span>
           <input type="range" min={control.min} max={control.max} step={control.step} value={settings[control.key]} onChange={(event) => onChange({ ...settings, [control.key]: Number(event.target.value) })} />
         </label>
-      ))}</div>}
+      ))}
+        <button className="primary-button" type="button" disabled={!hasChanges} onClick={onRecalculate}>Recalculate statistics</button>
+        <p className="settings-status" role="status">{hasChanges ? 'Statistics still use the previous settings.' : 'Settings are applied.'}</p>
+      </div>}
     </section>
   )
 }
@@ -180,17 +189,22 @@ function SettingsPanel({
 function App() {
   const [flights, setFlights] = useState<Flight[]>([])
   const [settings, setSettings] = useState(defaultSettings)
+  const [pendingSettings, setPendingSettings] = useState(defaultSettings)
   const [activeTab, setActiveTab] = useState<Tab>('overview')
   const [dragging, setDragging] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [sortKey, setSortKey] = useState<SortKey>('climbing')
   const [sortAscending, setSortAscending] = useState(false)
+  const [distributionMetric, setDistributionMetric] = useState<DistributionMetric>('climbing')
+  const [highlightedPilot, setHighlightedPilot] = useState<string | null>(null)
   const [selectedPilot, setSelectedPilot] = useState<PilotSummary | null>(null)
   const [selectedCluster, setSelectedCluster] = useState<ThermalCluster | null>(null)
   const [replayCluster, setReplayCluster] = useState<ThermalCluster | null>(null)
   const [timeline, setTimeline] = useState<number | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
+  const hasSettingsChanges = (Object.keys(settings) as Array<keyof AnalysisSettings>)
+    .some((key) => settings[key] !== pendingSettings[key])
 
   const analyses = useMemo(() => flights.map((flight) => analyzeFlight(flight, settings)), [flights, settings])
   const clusters = useMemo(() => clusterThermals(analyses, settings), [analyses, settings])
@@ -201,6 +215,7 @@ function App() {
       if (sortKey === 'pilot') return pilot.pilot
       if (phaseOrder.includes(sortKey as FlightPhase)) return pilot.percentages[sortKey as FlightPhase]
       if (sortKey === 'averageClimb') return pilot.averageClimb
+      if (sortKey === 'duration') return pilot.duration
       return pilot.centeringScore
     }
     const left = valueFor(a)
@@ -250,6 +265,7 @@ function App() {
     void handleFiles(Array.from(event.dataTransfer.files))
   }
   function sortBy(key: SortKey) {
+    if (key !== 'pilot') setDistributionMetric(key)
     if (sortKey === key) setSortAscending(!sortAscending)
     else {
       setSortKey(key)
@@ -274,7 +290,13 @@ function App() {
             </button>
           ))}
         </nav>
-        <SettingsPanel settings={settings} onChange={setSettings} />
+        <SettingsPanel settings={pendingSettings} onChange={setPendingSettings} hasChanges={hasSettingsChanges} onRecalculate={() => {
+          setSettings(pendingSettings)
+          setSelectedPilot(null)
+          setSelectedCluster(null)
+          setReplayCluster(null)
+          setTimeline(null)
+        }} />
         <div className="sidebar-bottom">
           <span className="local-indicator"><i /> LOCAL ANALYSIS</span>
           <p>Tracks stay in your browser.<br />No data leaves this device.</p>
@@ -342,17 +364,19 @@ function App() {
               <MetricGuide />
 
               {activeTab === 'overview' && (
+                <>
+                {pilots.length > 0 && <MetricDistribution pilots={pilots} metric={distributionMetric} selectedName={highlightedPilot} ascending={sortAscending} onMetric={(metric) => { setDistributionMetric(metric); setSortKey(metric) }} onDirection={(ascending) => { setSortKey(distributionMetric); setSortAscending(ascending) }} />}
                 <section className="panel leaderboard-panel">
                   <div className="panel-heading"><div><span className="eyebrow">THE BIG PICTURE</span><h2>Pilot breakdown</h2></div><span className="panel-meta">{pilots.length} PILOTS · SORTABLE</span></div>
                   {pilots.length === 0 ? <EmptyNotice title="No flight summaries yet" text="Upload valid IGC tracklogs to generate pilot metrics." /> : (
                     <>
                       <div className="phase-key" aria-label="Percentage bar color key"><strong>BAR KEY</strong><div>{phaseOrder.map((phase) => <span key={phase}><i style={{ background: phaseColors[phase] }} />{phaseLabels[phase]}</span>)}</div></div>
                       <div className="table-scroll"><table className="leaderboard-table">
-                        <thead><tr><th>RANK</th><th>{sortLabel('pilot', 'PILOT')}</th><th>PHASE MIX · % OF FLIGHT</th>{phaseOrder.map((phase) => <th key={phase}>{sortLabel(phase, phase === 'topping' ? 'WEAK LIFT' : phase.toUpperCase())}</th>)}<th>{sortLabel('averageClimb', 'AVG CLIMB')}</th><th>{sortLabel('centeringScore', 'CENTERING')}</th><th>TIME</th></tr></thead>
+                        <thead><tr><th>RANK</th><th>{sortLabel('pilot', 'PILOT')}</th><th>PHASE MIX · % OF FLIGHT</th>{phaseOrder.map((phase) => <th key={phase}>{sortLabel(phase, phase === 'topping' ? 'WEAK LIFT' : phase.toUpperCase())}</th>)}<th>{sortLabel('averageClimb', 'AVG CLIMB')}</th><th>{sortLabel('centeringScore', 'CENTERING')}</th><th>{sortLabel('duration', 'TIME')}</th></tr></thead>
                         <tbody>{sortedPilots.map((pilot, index) => (
-                          <tr key={pilot.pilot} onClick={() => setSelectedPilot(pilot)} tabIndex={0} onKeyDown={(event) => { if (event.key === 'Enter') setSelectedPilot(pilot) }}>
+                          <tr key={pilot.pilot} className={highlightedPilot === pilot.pilot ? 'highlighted-pilot' : undefined}>
                             <td><span className="rank-index">{String(index + 1).padStart(2, '0')}</span></td>
-                            <td><button className="pilot-link" type="button" onClick={(event) => { event.stopPropagation(); setSelectedPilot(pilot) }}><i style={{ background: pilotColors[index % pilotColors.length] }} />{pilot.pilot}<span>↗</span></button></td>
+                            <td><button className="pilot-link" type="button" aria-pressed={highlightedPilot === pilot.pilot} onClick={() => setHighlightedPilot(pilot.pilot)}><i style={{ background: pilotColors[index % pilotColors.length] }} />{pilot.pilot}</button> <button className="sort-button" type="button" aria-label={`Open ${pilot.pilot} barogram`} onClick={() => setSelectedPilot(pilot)}>↗</button></td>
                             <td><div className="phase-bar" aria-label={`Flight phases: ${phaseOrder.map((phase) => `${phaseLabels[phase]} ${pilot.percentages[phase].toFixed(1)}%`).join(', ')}`}>{phaseOrder.map((phase) => <span key={phase} style={{ width: `${pilot.percentages[phase]}%`, background: phaseColors[phase] }} />)}</div></td>
                             {phaseOrder.map((phase) => <td key={phase} className="numeric-cell">{pilot.percentages[phase].toFixed(1)}<small>%</small></td>)}
                             <td className="numeric-cell">{pilot.averageClimb.toFixed(2)}<small> m/s</small></td>
@@ -363,8 +387,9 @@ function App() {
                       </table></div>
                     </>
                   )}
-                  <div className="panel-footnote"><small>Click a pilot to inspect their barogram</small></div>
+                  <div className="panel-footnote"><small>Click a name to highlight the distribution; ↗ opens their barogram.</small></div>
                 </section>
+                </>
               )}
 
               {activeTab === 'chargers' && <ChargerBoard rankings={rankings} clusters={clusters} />}
