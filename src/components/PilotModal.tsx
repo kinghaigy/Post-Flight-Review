@@ -64,6 +64,7 @@ function PilotModal({ pilot, onClose }: { pilot: PilotDetails; onClose: () => vo
           </ResponsiveContainer>
         </div>
         <div className="phase-legend">{phases.map((phase) => <span key={phase}><i style={{ background: phaseColors[phase] }} />{phaseLabels[phase]}</span>)}</div>
+        <p className="metric-explanation">Average climb is the time-weighted vertical speed during detected thermals. Centering (0–100) reflects how consistently the rolling climb rate holds; it is not a measure of GPS-track circularity.</p>
         <div className="detail-stats">
           {phases.map((phase) => <div key={phase}><span>{phaseLabels[phase]}</span><strong>{formatTime(flight.durations[phase])} <small>{flight.percentages[phase].toFixed(1)}%</small></strong></div>)}
           <div><span>Average climb</span><strong>{flight.averageClimb.toFixed(2)} m/s</strong></div>

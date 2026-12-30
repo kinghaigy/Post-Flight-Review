@@ -139,7 +139,7 @@ function ReplayModal({
           <Canvas camera={{ position: [24, 24, 28], fov: 48 }}>
             <ReplayScene cluster={cluster} analyses={analyses} elapsed={elapsed} />
           </Canvas>
-          <div className="replay-legend"><span>★ Charger</span><span>○ Follower</span><span>Altitude ↑</span></div>
+          <div className="replay-legend"><span>★ Charger</span><span>○ Pimp</span><span>Altitude ↑</span></div>
         </div>
         <div className="replay-controls">
           <div className="transport">

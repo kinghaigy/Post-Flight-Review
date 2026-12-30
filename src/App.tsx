@@ -1,5 +1,5 @@
 import JSZip from 'jszip'
-import { lazy, Suspense, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
+import { lazy, Suspense, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type PointerEvent, type WheelEvent } from 'react'
 import { analyzeFlight } from './engine/analyze'
 import { buildPimpMatrix, clusterThermals, rankPilots, type ThermalCluster } from './engine/cluster'
 import { parseIgc } from './engine/igc'
@@ -35,6 +35,39 @@ const tabs: Array<{ id: Tab; label: string; number: string }> = [
   { id: 'pimps', label: 'Pimp matrix', number: '03' },
   { id: 'thermals', label: 'Thermal map', number: '04' },
 ]
+const mapWidth = 840
+const mapHeight = 400
+const tileSize = 256
+const maxMercatorLatitude = 85.05112878
+
+function projectMapPoint(latitude: number, longitude: number, zoom: number) {
+  const worldSize = tileSize * 2 ** zoom
+  const lat = Math.max(-maxMercatorLatitude, Math.min(maxMercatorLatitude, latitude)) * Math.PI / 180
+  return {
+    x: (longitude + 180) / 360 * worldSize,
+    y: (1 - Math.log(Math.tan(lat) + 1 / Math.cos(lat)) / Math.PI) / 2 * worldSize,
+  }
+}
+
+function unprojectMapPoint(x: number, y: number, zoom: number) {
+  const worldSize = tileSize * 2 ** zoom
+  return {
+    longitude: x / worldSize * 360 - 180,
+    latitude: Math.atan(Math.sinh(Math.PI * (1 - 2 * y / worldSize))) * 180 / Math.PI,
+  }
+}
+
+function initialMapView(clusters: ThermalCluster[]) {
+  const latitude = clusters.reduce((sum, cluster) => sum + cluster.latitude, 0) / clusters.length
+  const longitude = clusters.reduce((sum, cluster) => sum + cluster.longitude, 0) / clusters.length
+  const projected = clusters.map((cluster) => projectMapPoint(cluster.latitude, cluster.longitude, 0))
+  const longitudeSpan = Math.max(...projected.map((point) => point.x)) - Math.min(...projected.map((point) => point.x))
+  const latitudeSpan = Math.max(...projected.map((point) => point.y)) - Math.min(...projected.map((point) => point.y))
+  const fitWidth = longitudeSpan ? (mapWidth - 100) / longitudeSpan : Number.POSITIVE_INFINITY
+  const fitHeight = latitudeSpan ? (mapHeight - 100) / latitudeSpan : Number.POSITIVE_INFINITY
+  const zoom = Math.max(2, Math.min(18, Math.floor(Math.log2(Math.min(fitWidth, fitHeight)))))
+  return { latitude, longitude, zoom }
+}
 
 function formatTime(seconds: number): string {
   const safe = Math.max(0, Math.round(seconds))
@@ -277,7 +310,7 @@ function App() {
                 : activeTab === 'chargers'
                   ? 'Who found the lift first, and who was there with them?'
                   : activeTab === 'pimps'
-                    ? 'Follow the connections between thermal finders and followers.'
+                    ? 'Explore the connections between thermal finders and pimps.'
                     : 'Explore shared lift across space, time, and altitude.'}</p>
             </div>
             {flights.length > 0 && <div className="day-stamp"><span>FLIGHT DAY</span><strong>{[...new Set(flights.map((flight) => flight.date).filter(Boolean))].join(' · ') || 'DATE NOT SET'}</strong></div>}
@@ -306,27 +339,31 @@ function App() {
               <div className="tab-strip" role="tablist" aria-label="Flight analysis views">
                 {tabs.map((tab) => <button key={tab.id} type="button" role="tab" aria-selected={activeTab === tab.id} className={activeTab === tab.id ? 'tab-button selected' : 'tab-button'} onClick={() => setActiveTab(tab.id)}><span>{tab.number}</span>{tab.label}</button>)}
               </div>
+              <MetricGuide />
 
               {activeTab === 'overview' && (
                 <section className="panel leaderboard-panel">
                   <div className="panel-heading"><div><span className="eyebrow">THE BIG PICTURE</span><h2>Pilot breakdown</h2></div><span className="panel-meta">{pilots.length} PILOTS · SORTABLE</span></div>
                   {pilots.length === 0 ? <EmptyNotice title="No flight summaries yet" text="Upload valid IGC tracklogs to generate pilot metrics." /> : (
-                    <div className="table-scroll"><table className="leaderboard-table">
-                      <thead><tr><th>RANK</th><th>{sortLabel('pilot', 'PILOT')}</th><th>PHASE MIX · % OF FLIGHT</th>{phaseOrder.map((phase) => <th key={phase}>{sortLabel(phase, phase === 'topping' ? 'WEAK LIFT' : phase.toUpperCase())}</th>)}<th>{sortLabel('averageClimb', 'AVG CLIMB')}</th><th>{sortLabel('centeringScore', 'CENTERING')}</th><th>TIME</th></tr></thead>
-                      <tbody>{sortedPilots.map((pilot, index) => (
-                        <tr key={pilot.pilot} onClick={() => setSelectedPilot(pilot)} tabIndex={0} onKeyDown={(event) => { if (event.key === 'Enter') setSelectedPilot(pilot) }}>
-                          <td><span className="rank-index">{String(index + 1).padStart(2, '0')}</span></td>
-                          <td><button className="pilot-link" type="button" onClick={(event) => { event.stopPropagation(); setSelectedPilot(pilot) }}><i style={{ background: pilotColors[index % pilotColors.length] }} />{pilot.pilot}<span>↗</span></button></td>
-                          <td><div className="phase-bar" aria-label={`Flight phases: ${phaseOrder.map((phase) => `${phaseLabels[phase]} ${pilot.percentages[phase].toFixed(1)}%`).join(', ')}`}>{phaseOrder.map((phase) => <span key={phase} style={{ width: `${pilot.percentages[phase]}%`, background: phaseColors[phase] }} />)}</div></td>
-                          {phaseOrder.map((phase) => <td key={phase} className="numeric-cell">{pilot.percentages[phase].toFixed(1)}<small>%</small></td>)}
-                          <td className="numeric-cell">{pilot.averageClimb.toFixed(2)}<small> m/s</small></td>
-                          <td><span className="score-pill">{pilot.centeringScore.toFixed(0)}</span></td>
-                          <td className="duration-cell">{formatTime(pilot.duration)}</td>
-                        </tr>
-                      ))}</tbody>
-                    </table></div>
+                    <>
+                      <div className="phase-key" aria-label="Percentage bar color key"><strong>BAR KEY</strong><div>{phaseOrder.map((phase) => <span key={phase}><i style={{ background: phaseColors[phase] }} />{phaseLabels[phase]}</span>)}</div></div>
+                      <div className="table-scroll"><table className="leaderboard-table">
+                        <thead><tr><th>RANK</th><th>{sortLabel('pilot', 'PILOT')}</th><th>PHASE MIX · % OF FLIGHT</th>{phaseOrder.map((phase) => <th key={phase}>{sortLabel(phase, phase === 'topping' ? 'WEAK LIFT' : phase.toUpperCase())}</th>)}<th>{sortLabel('averageClimb', 'AVG CLIMB')}</th><th>{sortLabel('centeringScore', 'CENTERING')}</th><th>TIME</th></tr></thead>
+                        <tbody>{sortedPilots.map((pilot, index) => (
+                          <tr key={pilot.pilot} onClick={() => setSelectedPilot(pilot)} tabIndex={0} onKeyDown={(event) => { if (event.key === 'Enter') setSelectedPilot(pilot) }}>
+                            <td><span className="rank-index">{String(index + 1).padStart(2, '0')}</span></td>
+                            <td><button className="pilot-link" type="button" onClick={(event) => { event.stopPropagation(); setSelectedPilot(pilot) }}><i style={{ background: pilotColors[index % pilotColors.length] }} />{pilot.pilot}<span>↗</span></button></td>
+                            <td><div className="phase-bar" aria-label={`Flight phases: ${phaseOrder.map((phase) => `${phaseLabels[phase]} ${pilot.percentages[phase].toFixed(1)}%`).join(', ')}`}>{phaseOrder.map((phase) => <span key={phase} style={{ width: `${pilot.percentages[phase]}%`, background: phaseColors[phase] }} />)}</div></td>
+                            {phaseOrder.map((phase) => <td key={phase} className="numeric-cell">{pilot.percentages[phase].toFixed(1)}<small>%</small></td>)}
+                            <td className="numeric-cell">{pilot.averageClimb.toFixed(2)}<small> m/s</small></td>
+                            <td><span className="score-pill">{pilot.centeringScore.toFixed(0)}</span></td>
+                            <td className="duration-cell">{formatTime(pilot.duration)}</td>
+                          </tr>
+                        ))}</tbody>
+                      </table></div>
+                    </>
                   )}
-                  <div className="panel-footnote"><span>PHASE DISTRIBUTION</span><div>{phaseOrder.map((phase) => <span key={phase}><i style={{ background: phaseColors[phase] }} />{phaseLabels[phase]}</span>)}</div><small>Click a pilot to inspect their barogram</small></div>
+                  <div className="panel-footnote"><small>Click a pilot to inspect their barogram</small></div>
                 </section>
               )}
 
@@ -362,6 +399,34 @@ function EmptyNotice({ title, text }: { title: string; text: string }) {
   return <div className="empty-notice"><span>◌</span><strong>{title}</strong><p>{text}</p></div>
 }
 
+function MetricGuide() {
+  return (
+    <details className="metric-guide">
+      <summary>Metric guide <span>Phase labels, climb, centering, and shared-lift scores</span></summary>
+      <div className="metric-guide-content">
+        <section>
+          <h3>Flight phases</h3>
+          <dl>
+            <div><dt>Gliding</dt><dd>Flight time outside the detected search and thermal phases, including travel between thermals.</dd></div>
+            <div><dt>Searching</dt><dd>Time before a detected climb where altitude is maintained or gained within the configured search window, up to 3 minutes before the steady climb.</dd></div>
+            <div><dt>Steady climbing</dt><dd>Starts when the smoothed climb rate reaches the configured share of that thermal's peak; ends when it falls below the weak-lift threshold after the peak.</dd></div>
+            <div><dt>Weak lift / top</dt><dd>Thermal time after the peak when the smoothed climb rate falls below the weak-lift threshold. It marks weaker lift, not a judgment that the time was wasted.</dd></div>
+          </dl>
+        </section>
+        <section>
+          <h3>Performance and shared lift</h3>
+          <dl>
+            <div><dt>Average climb</dt><dd>Time-weighted vertical speed across detected thermal intervals, in metres per second.</dd></div>
+            <div><dt>Centering</dt><dd>A 0–100 score based on how much the rolling climb rate varies within thermals; higher means more consistent lift, not a measure of how circular the GPS track is.</dd></div>
+            <div><dt>Finder / charger</dt><dd>Pilots who enter a cluster first or within the configured charger window. Later arrivals count as pimps; charger credits count the early pilots in those clusters.</dd></div>
+            <div><dt>Thermal cluster</dt><dd>Same-day thermals grouped when they overlap in time or start within 10 minutes and are within the configured distance radius.</dd></div>
+          </dl>
+        </section>
+      </div>
+    </details>
+  )
+}
+
 function ChargerBoard({ rankings, clusters }: { rankings: ReturnType<typeof rankPilots>; clusters: ThermalCluster[] }) {
   const finders = rankings.filter((ranking) => ranking.found > 0)
   return (
@@ -384,17 +449,17 @@ function PimpBoard({ rankings, clusters }: { rankings: ReturnType<typeof rankPil
   const pilots = rankings.map((ranking) => ranking.pilot)
   const matrix = buildPimpMatrix(clusters, pilots)
   const max = Math.max(1, ...matrix.flat())
-  const followers = rankings.filter((ranking) => ranking.joined > 0).sort((a, b) => b.joined - a.joined || b.pimped - a.pimped)
+  const pimps = rankings.filter((ranking) => ranking.joined > 0).sort((a, b) => b.joined - a.joined || b.pimped - a.pimped)
   return (
     <div className="pimp-layout">
       <section className="panel ranking-panel pimp-leaderboard">
-        <div className="panel-heading"><div><span className="eyebrow">LATE ARRIVALS</span><h2>Top followers</h2><p className="panel-subtitle">Who joined another pilot's lift?</p></div><span className="panel-meta">{followers.length} PILOTS</span></div>
-        {!followers.length ? <EmptyNotice title="No late joins yet" text="Followers appear when pilots join a cluster after the charger window." /> : <div className="rank-list">{followers.map((pilot, index) => <article className="rank-row" key={pilot.pilot}><span className="rank-large">{String(index + 1).padStart(2, '0')}</span><span className="rank-medal">↘</span><div className="rank-name"><strong>{pilot.pilot}</strong><small>{pilot.pimped} charger credits</small></div><strong className="rank-count">{pilot.joined}<small> joined</small></strong></article>)}</div>}
+        <div className="panel-heading"><div><span className="eyebrow">LATE ARRIVALS</span><h2>Top pimps</h2><p className="panel-subtitle">Who joined another pilot's lift?</p></div><span className="panel-meta">{pimps.length} PILOTS</span></div>
+        {!pimps.length ? <EmptyNotice title="No pimps yet" text="Pimps appear when pilots join a cluster after the charger window." /> : <div className="rank-list">{pimps.map((pilot, index) => <article className="rank-row" key={pilot.pilot}><span className="rank-large">{String(index + 1).padStart(2, '0')}</span><span className="rank-medal">↘</span><div className="rank-name"><strong>{pilot.pilot}</strong><small>{pilot.pimped} charger credits</small></div><strong className="rank-count">{pilot.joined}<small> joined</small></strong></article>)}</div>}
       </section>
       <section className="panel matrix-panel">
         <div className="panel-heading"><div><span className="eyebrow">PILOT-TO-PILOT</span><h2>The pimp matrix</h2><p className="panel-subtitle">Rows follow the pilot; columns credit each charger.</p></div><span className="panel-meta">PIMP → CHARGER</span></div>
         {!pilots.length ? <EmptyNotice title="The matrix is empty" text="Upload flights with shared thermals to compare pilot pairs." /> : (
-          <div className="matrix-scroll"><table className="pimp-matrix"><thead><tr><th>FOLLOWER ↓</th>{pilots.map((pilot) => <th key={pilot} title={pilot}>{pilot}</th>)}</tr></thead><tbody>{pilots.map((pimp, row) => <tr key={pimp}><th>{pimp}</th>{pilots.map((charger, column) => <td key={charger} className={pimp === charger ? 'diagonal' : ''} style={pimp !== charger && matrix[row][column] ? { background: `rgba(83, 189, 149, ${0.16 + matrix[row][column] / max * 0.72})`, color: '#e6fff4' } : undefined}>{pimp === charger ? '—' : matrix[row][column] || '·'}</td>)}</tr>)}</tbody></table></div>
+          <div className="matrix-scroll"><table className="pimp-matrix"><thead><tr><th>PIMP ↓</th>{pilots.map((pilot) => <th key={pilot} title={pilot}>{pilot}</th>)}</tr></thead><tbody>{pilots.map((pimp, row) => <tr key={pimp}><th>{pimp}</th>{pilots.map((charger, column) => <td key={charger} className={pimp === charger ? 'diagonal' : ''} style={pimp !== charger && matrix[row][column] ? { background: `rgba(83, 189, 149, ${0.16 + matrix[row][column] / max * 0.72})`, color: '#e6fff4' } : undefined}>{pimp === charger ? '—' : matrix[row][column] || '·'}</td>)}</tr>)}</tbody></table></div>
         )}
         <div className="matrix-caption"><span>FEWER</span><i /><i /><i /><i /><span>MORE SHARED LIFTS</span></div>
       </section>
@@ -423,17 +488,6 @@ function ThermalExplorer({
   onTimeline: (time: number) => void
   onReplay: (cluster: ThermalCluster) => void
 }) {
-  const latitudes = clusters.map((cluster) => cluster.latitude)
-  const longitudes = clusters.map((cluster) => cluster.longitude)
-  const minLat = Math.min(...latitudes)
-  const maxLat = Math.max(...latitudes)
-  const minLon = Math.min(...longitudes)
-  const maxLon = Math.max(...longitudes)
-  const points = visibleClusters.map((cluster) => ({
-    cluster,
-    x: 55 + (cluster.longitude - minLon) / Math.max(0.00001, maxLon - minLon) * 730,
-    y: 45 + (maxLat - cluster.latitude) / Math.max(0.00001, maxLat - minLat) * 310,
-  }))
   const current = selected && visibleClusters.some((cluster) => cluster.id === selected.id) ? selected : null
   return (
     <section className="panel thermal-panel">
@@ -443,24 +497,15 @@ function ThermalExplorer({
           <div className="map-and-detail">
             <div className="thermal-map">
               <div className="map-label"><span>THERMAL CLUSTER MAP</span><span>● {visibleClusters.length} VISIBLE</span></div>
-              <svg viewBox="0 0 840 400" role="img" aria-label="Interactive map showing clustered thermals">
-                <defs><pattern id="map-grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M 40 0 L 0 0 0 40" fill="none" stroke="#34423b" strokeWidth="0.7" /></pattern><radialGradient id="map-glow"><stop stopColor="#68c99d" stopOpacity=".12" /><stop offset="1" stopColor="#68c99d" stopOpacity="0" /></radialGradient></defs>
-                <rect width="840" height="400" fill="url(#map-grid)" /><ellipse cx="420" cy="200" rx="360" ry="180" fill="url(#map-glow)" />
-                <path d="M40 315 C150 270 130 220 250 250 S380 185 485 210 610 105 800 140" fill="none" stroke="#465e50" strokeWidth="2" strokeDasharray="5 8" />
-                {points.map(({ cluster, x, y }) => <g key={cluster.id} className="map-marker" role="button" tabIndex={0} aria-label={`Thermal cluster with ${cluster.thermals.length} pilots, ${timeOfDay(cluster.start)}`} onClick={() => onSelect(cluster)} onKeyDown={(event) => { if (event.key === 'Enter') onSelect(cluster) }}>
-                  <circle cx={x} cy={y} r="30" fill="transparent" pointerEvents="all" />
-                  <circle cx={x} cy={y} r={selected?.id === cluster.id ? 24 : 16 + Math.min(12, cluster.thermals.length * 3)} fill="#58c391" fillOpacity=".12" stroke={selected?.id === cluster.id ? '#ecbe5b' : '#58c391'} strokeOpacity=".7" />
-                  <circle cx={x} cy={y} r="6" fill={selected?.id === cluster.id ? '#f0b34c' : '#63d19d'} /><text x={x + 17} y={y - 12}>{timeOfDay(cluster.start)}</text><title>{cluster.chargers.join(', ')}{cluster.pimps.length ? ` · ${cluster.pimps.join(', ')}` : ''}</title>
-                </g>)}
-              </svg>
-              <div className="map-foot"><span>◎ {clusters.length > 1 ? `${clusters.length} lift clusters across the day` : 'Cluster positions from IGC tracklogs'}</span><span>GRID ≈ RELATIVE DISTANCE</span></div>
+              <ZoomableThermalMap key={clusters.map((cluster) => `${cluster.id}:${cluster.latitude}:${cluster.longitude}`).join('|')} clusters={clusters} visibleClusters={visibleClusters} selected={selected} onSelect={onSelect} />
+              <div className="map-foot"><span>◎ {clusters.length > 1 ? `${clusters.length} lift clusters across the day` : 'Cluster positions from IGC tracklogs'}</span><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a></div>
             </div>
             <aside className="thermal-detail">
               {current ? <>
                 <span className="eyebrow">THERMAL CLUSTER</span><h3>{timeOfDay(current.start)} <small>UTC</small></h3><p className="detail-coordinate">{current.latitude.toFixed(4)}° N&nbsp; · &nbsp;{current.longitude.toFixed(4)}° E</p>
                 <div className="thermal-stat"><span>PILOTS IN LIFT</span><strong>{current.thermals.length}</strong></div><div className="thermal-stat"><span>PEAK CLIMB</span><strong>{current.peakClimb.toFixed(2)} <small>m/s</small></strong></div>
                 <div className="participant-group"><span>CHARGERS</span>{current.chargers.length ? current.chargers.map((pilot) => <span className="participant-chip charger-chip" key={pilot}>✦ {pilot}</span>) : <small>—</small>}</div>
-                <div className="participant-group"><span>FOLLOWERS</span>{current.pimps.length ? current.pimps.map((pilot) => <span className="participant-chip" key={pilot}>↘ {pilot}</span>) : <small>—</small>}</div>
+                <div className="participant-group"><span>PIMPS</span>{current.pimps.length ? current.pimps.map((pilot) => <span className="participant-chip" key={pilot}>↘ {pilot}</span>) : <small>—</small>}</div>
                 <button className="primary-button replay-launch" type="button" onClick={() => onReplay(current)}>Watch 3D replay <span>↗</span></button>
               </> : <div className="detail-placeholder"><span>◎</span><strong>Select a thermal</strong><p>Choose a marker on the map to see its pilots and climb.</p></div>}
             </aside>
@@ -470,10 +515,93 @@ function ThermalExplorer({
             <div className="range-caption"><span>{timeOfDay(minTime)}</span><span>{timeOfDay(maxTime)}</span></div>
           </div>
           <div className="thermal-list">{visibleClusters.slice().sort((a, b) => a.start - b.start).map((cluster) => <button className={selected?.id === cluster.id ? 'thermal-chip active' : 'thermal-chip'} type="button" key={cluster.id} onClick={() => onSelect(cluster)}><i />{timeOfDay(cluster.start)}<span>{cluster.thermals.length} pilots</span><b>{cluster.peakClimb.toFixed(1)} m/s</b></button>)}</div>
-          <p className="thermal-local-note"><span>↗</span> Coordinates are rendered from the uploaded flight tracks. Map rendering is entirely local.</p>
+          <p className="thermal-local-note"><span>↗</span> Flight data stays in your browser. The map uses free OpenStreetMap tiles and needs an internet connection; no API key is required.</p>
         </>
       )}
     </section>
+  )
+}
+
+function ZoomableThermalMap({
+  clusters,
+  visibleClusters,
+  selected,
+  onSelect,
+}: {
+  clusters: ThermalCluster[]
+  visibleClusters: ThermalCluster[]
+  selected: ThermalCluster | null
+  onSelect: (cluster: ThermalCluster) => void
+}) {
+  const view = initialMapView(clusters)
+  const [center, setCenter] = useState({ latitude: view.latitude, longitude: view.longitude })
+  const [zoom, setZoom] = useState(view.zoom)
+  const svgRef = useRef<SVGSVGElement>(null)
+  const drag = useRef<{ startX: number; startY: number; centerX: number; centerY: number } | null>(null)
+  const centerPoint = projectMapPoint(center.latitude, center.longitude, zoom)
+  const originX = centerPoint.x - mapWidth / 2
+  const originY = centerPoint.y - mapHeight / 2
+  const tileCount = 2 ** zoom
+  const tiles = []
+  for (let x = Math.floor(originX / tileSize); x <= Math.floor((originX + mapWidth) / tileSize); x += 1) {
+    for (let y = Math.max(0, Math.floor(originY / tileSize)); y <= Math.min(tileCount - 1, Math.floor((originY + mapHeight) / tileSize)); y += 1) {
+      const wrappedX = ((x % tileCount) + tileCount) % tileCount
+      tiles.push({
+        key: `${zoom}/${x}/${y}`,
+        x: x * tileSize - originX,
+        y: y * tileSize - originY,
+        url: `https://tile.openstreetmap.org/${zoom}/${wrappedX}/${y}.png`,
+      })
+    }
+  }
+  const points = visibleClusters.map((cluster) => {
+    const point = projectMapPoint(cluster.latitude, cluster.longitude, zoom)
+    return { cluster, x: point.x - originX, y: point.y - originY }
+  })
+
+  function changeZoom(amount: number) {
+    setZoom((current) => Math.max(2, Math.min(18, current + amount)))
+  }
+
+  function handlePointerDown(event: PointerEvent<SVGSVGElement>) {
+    if ((event.target as Element).closest('.map-marker')) return
+    const point = projectMapPoint(center.latitude, center.longitude, zoom)
+    drag.current = { startX: event.clientX, startY: event.clientY, centerX: point.x, centerY: point.y }
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  function handlePointerMove(event: PointerEvent<SVGSVGElement>) {
+    if (!drag.current || !svgRef.current) return
+    const rect = svgRef.current.getBoundingClientRect()
+    const next = unprojectMapPoint(
+      drag.current.centerX - (event.clientX - drag.current.startX) * mapWidth / rect.width,
+      drag.current.centerY - (event.clientY - drag.current.startY) * mapHeight / rect.height,
+      zoom,
+    )
+    setCenter(next)
+  }
+
+  function handleWheel(event: WheelEvent<SVGSVGElement>) {
+    event.preventDefault()
+    changeZoom(event.deltaY < 0 ? 1 : -1)
+  }
+
+  return (
+    <div className="map-canvas">
+      <svg ref={svgRef} viewBox={`0 0 ${mapWidth} ${mapHeight}`} role="img" aria-label="Zoomable OpenStreetMap showing thermal clusters" onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={() => { drag.current = null }} onPointerCancel={() => { drag.current = null }} onWheel={handleWheel}>
+        {tiles.map((tile) => <image key={tile.key} href={tile.url} x={tile.x} y={tile.y} width={tileSize} height={tileSize} />)}
+        {points.map(({ cluster, x, y }) => <g key={cluster.id} className="map-marker" role="button" tabIndex={0} aria-label={`Thermal cluster with ${cluster.thermals.length} pilots, ${timeOfDay(cluster.start)}`} onClick={() => onSelect(cluster)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(cluster) } }}>
+          <circle cx={x} cy={y} r="30" fill="transparent" pointerEvents="all" />
+          <circle cx={x} cy={y} r={selected?.id === cluster.id ? 24 : 16 + Math.min(12, cluster.thermals.length * 3)} fill="#58c391" fillOpacity=".22" stroke={selected?.id === cluster.id ? '#ecbe5b' : '#168153'} strokeWidth="2" strokeOpacity=".9" />
+          <circle cx={x} cy={y} r="6" fill={selected?.id === cluster.id ? '#f0b34c' : '#168153'} stroke="#fff" strokeWidth="1.5" /><text x={x + 17} y={y - 12}>{timeOfDay(cluster.start)}</text><title>{cluster.chargers.join(', ')}{cluster.pimps.length ? ` · ${cluster.pimps.join(', ')}` : ''}</title>
+        </g>)}
+      </svg>
+      <div className="map-controls" aria-label="Map zoom controls">
+        <button type="button" aria-label="Zoom in" onClick={() => changeZoom(1)}>+</button>
+        <button type="button" aria-label="Zoom out" onClick={() => changeZoom(-1)}>−</button>
+      </div>
+      <span className="map-zoom-level">{zoom}×</span>
+    </div>
   )
 }
 

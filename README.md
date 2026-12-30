@@ -13,9 +13,9 @@ Drop one or more IGC files or ZIP archives onto the dashboard, or use **Add flig
 
 ## Analysis
 
-The IGC parser reads pilot/date headers and B records, prefers non-zero pressure altitude, falls back to GPS altitude, derives speed/course/turn/climb rates using the recorded time intervals, and trims stationary periods. Thermal phases, climb and centering metrics, spatial/time clusters, charger windows, and pimp-to-charger counts are calculated in `src/engine/`.
+The IGC parser reads the pilot name and date from the headers, uses the `.igc` filename as the pilot name when the pilot header is missing or blank, and parses B records. It prefers non-zero pressure altitude, falls back to GPS altitude, derives speed/course/turn/climb rates from recorded intervals, and trims stationary periods. The in-app **Metric guide** explains flight phases, average climb, centering, thermal clustering, and finder/pimp counts. In brief, average climb is time-weighted over detected thermal intervals, while centering is a 0–100 score for the consistency of rolling climb rate; weak-lift time is descriptive, not a judgment that time was wasted.
 
-The map uses tracklog coordinates directly and does not load third-party tiles. The 3D view replays track points at the selected speed. All analysis is performed locally.
+The zoomable 2D map places thermal clusters using tracklog coordinates on OpenStreetMap tiles; it requires an internet connection but no API key. Map tiles are provided by OpenStreetMap contributors and attributed in the app. Flight files and analysis remain in your browser. The 3D view replays track points at the selected speed.
 
 ## Checks
 

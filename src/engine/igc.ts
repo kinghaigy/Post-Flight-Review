@@ -43,8 +43,9 @@ export function parseIgc(contents: string, fileName: string): Flight {
   const lines = contents.replace(/^\uFEFF/, '').split(/\r?\n/)
   const date = dateFromHeader(lines.find((line) => /^HFDTE/i.test(line)) ?? '')
   const pilotHeader = lines.find((line) => /^HFPLT(?:PILOTINCHARGE)?\s*:/i.test(line))
-  const pilot = pilotHeader?.slice(pilotHeader.indexOf(':') + 1).trim()
-    || fileName.replace(/\.igc$/i, '').replace(/[_-]+/g, ' ')
+  const headerPilot = pilotHeader?.slice(pilotHeader.indexOf(':') + 1).trim()
+  const filePilot = fileName.split(/[\\/]/).pop()?.replace(/\.igc$/i, '').replace(/[_-]+/g, ' ').trim()
+  const pilot = headerPilot || filePilot || fileName
 
   const rawFixes: Fix[] = []
   let previousSeconds = -1
