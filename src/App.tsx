@@ -30,7 +30,7 @@ type PilotSummary = {
 type SortKey = 'pilot' | DistributionMetric
 
 const phaseOrder: FlightPhase[] = ['gliding', 'searching', 'climbing', 'topping']
-const pilotColors = ['#f0b34c', '#59b997', '#77a9fa', '#e87979', '#bd91e8', '#55c6cf', '#ef8cbb']
+const pilotColors = ['#ffd166', '#ff4fa0', '#67c9ff', '#b89aff', '#5ce0d0', '#ff7f91', '#ff86bf']
 const tabs: Array<{ id: Tab; label: string; number: string }> = [
   { id: 'overview', label: 'Flight rankings', number: '01' },
   { id: 'chargers', label: 'Thermal finders', number: '02' },
@@ -484,7 +484,7 @@ function PimpBoard({ rankings, clusters }: { rankings: ReturnType<typeof rankPil
       <section className="panel matrix-panel">
         <div className="panel-heading"><div><span className="eyebrow">PILOT-TO-PILOT</span><h2>The pimp matrix</h2><p className="panel-subtitle">Rows follow the pilot; columns credit each charger.</p></div><span className="panel-meta">PIMP → CHARGER</span></div>
         {!pilots.length ? <EmptyNotice title="The matrix is empty" text="Upload flights with shared thermals to compare pilot pairs." /> : (
-          <div className="matrix-scroll"><table className="pimp-matrix"><thead><tr><th>PIMP ↓</th>{pilots.map((pilot) => <th key={pilot} title={pilot}>{pilot}</th>)}</tr></thead><tbody>{pilots.map((pimp, row) => <tr key={pimp}><th>{pimp}</th>{pilots.map((charger, column) => <td key={charger} className={pimp === charger ? 'diagonal' : ''} style={pimp !== charger && matrix[row][column] ? { background: `rgba(83, 189, 149, ${0.16 + matrix[row][column] / max * 0.72})`, color: '#e6fff4' } : undefined}>{pimp === charger ? '—' : matrix[row][column] || '·'}</td>)}</tr>)}</tbody></table></div>
+          <div className="matrix-scroll"><table className="pimp-matrix"><thead><tr><th>PIMP ↓</th>{pilots.map((pilot) => <th key={pilot} title={pilot}>{pilot}</th>)}</tr></thead><tbody>{pilots.map((pimp, row) => <tr key={pimp}><th>{pimp}</th>{pilots.map((charger, column) => <td key={charger} className={pimp === charger ? 'diagonal' : ''} style={pimp !== charger && matrix[row][column] ? { background: `rgba(103, 201, 255, ${0.16 + matrix[row][column] / max * 0.36})`, color: 'var(--text)' } : undefined}>{pimp === charger ? '—' : matrix[row][column] || '·'}</td>)}</tr>)}</tbody></table></div>
         )}
         <div className="matrix-caption"><span>FEWER</span><i /><i /><i /><i /><span>MORE SHARED LIFTS</span></div>
       </section>
@@ -617,8 +617,8 @@ function ZoomableThermalMap({
         {tiles.map((tile) => <image key={tile.key} href={tile.url} x={tile.x} y={tile.y} width={tileSize} height={tileSize} />)}
         {points.map(({ cluster, x, y }) => <g key={cluster.id} className="map-marker" role="button" tabIndex={0} aria-label={`Thermal cluster with ${cluster.thermals.length} pilots, ${timeOfDay(cluster.start)}`} onClick={() => onSelect(cluster)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(cluster) } }}>
           <circle cx={x} cy={y} r="30" fill="transparent" pointerEvents="all" />
-          <circle cx={x} cy={y} r={selected?.id === cluster.id ? 24 : 16 + Math.min(12, cluster.thermals.length * 3)} fill="#58c391" fillOpacity=".22" stroke={selected?.id === cluster.id ? '#ecbe5b' : '#168153'} strokeWidth="2" strokeOpacity=".9" />
-          <circle cx={x} cy={y} r="6" fill={selected?.id === cluster.id ? '#f0b34c' : '#168153'} stroke="#fff" strokeWidth="1.5" /><text x={x + 17} y={y - 12}>{timeOfDay(cluster.start)}</text><title>{cluster.chargers.join(', ')}{cluster.pimps.length ? ` · ${cluster.pimps.join(', ')}` : ''}</title>
+          <circle cx={x} cy={y} r={selected?.id === cluster.id ? 24 : 16 + Math.min(12, cluster.thermals.length * 3)} fill="#ff4fa0" fillOpacity=".22" stroke={selected?.id === cluster.id ? '#ffd166' : '#c71f70'} strokeWidth="2" strokeOpacity=".9" />
+          <circle cx={x} cy={y} r="6" fill={selected?.id === cluster.id ? '#ffd166' : '#c71f70'} stroke="#fff" strokeWidth="1.5" /><text x={x + 17} y={y - 12}>{timeOfDay(cluster.start)}</text><title>{cluster.chargers.join(', ')}{cluster.pimps.length ? ` · ${cluster.pimps.join(', ')}` : ''}</title>
         </g>)}
       </svg>
       <div className="map-controls" aria-label="Map zoom controls">

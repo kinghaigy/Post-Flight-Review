@@ -39,14 +39,14 @@ export default function MetricDistribution({
           const width = 700 / bins.length
           const height = bin.count / peak * 150
           return <g key={index} onMouseEnter={() => setHoveredBin(index)} onMouseLeave={() => setHoveredBin(null)}>
-            <rect x={x + 2} y={190 - height} width={width - 4} height={height} rx="3" fill="#57c99b" opacity=".7" />
+            <rect x={x + 2} y={190 - height} width={width - 4} height={height} rx="3" fill="var(--accent)" opacity=".85" />
             <text x={x + width / 2} y={182 - height} textAnchor="middle">{bin.count}</text>
             <title>{format(bin.start)}–{format(bin.end)}: {bin.count} pilots</title>
           </g>
         })}
-        <line x1="50" x2="750" y1="190" y2="190" stroke="#85918a" />
+        <line x1="50" x2="750" y1="190" y2="190" stroke="var(--muted)" />
         <text x="50" y="214">{format(minimum)}</text><text x="750" y="214" textAnchor="end">{format(maximum)}</text>
-        {selectedX !== null && <g><line x1={selectedX} x2={selectedX} y1="30" y2="190" stroke="#f0b34c" strokeWidth="3" strokeDasharray="5 4" /><circle cx={selectedX} cy="190" r="5" fill="#f0b34c" /></g>}
+        {selectedX !== null && <g><line x1={selectedX} x2={selectedX} y1="30" y2="190" stroke="var(--gold)" strokeWidth="3" strokeDasharray="5 4" /><circle cx={selectedX} cy="190" r="5" fill="var(--gold)" /></g>}
       </svg>
       <p className="distribution-caption" aria-live="polite">{selected ? `${selected.pilot}: ${format(selectedValue!)} · ${values.filter((value) => value < selectedValue!).length} of ${values.length} pilots have a lower value.` : 'Select a pilot name to highlight their metric value.'}{hoveredBin !== null && bins[hoveredBin] ? ` Bin: ${format(bins[hoveredBin].start)}–${format(bins[hoveredBin].end)}, ${bins[hoveredBin].count} pilots.` : ''}</p>
     </section>

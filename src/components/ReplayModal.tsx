@@ -5,7 +5,7 @@ import { CanvasTexture } from 'three'
 import type { ThermalCluster } from '../engine/cluster'
 import type { FlightAnalysis } from '../engine/types'
 
-const pilotColors = ['#f0b34c', '#59b997', '#77a9fa', '#e87979', '#bd91e8', '#55c6cf', '#ef8cbb']
+const pilotColors = ['#ffd166', '#ff4fa0', '#67c9ff', '#b89aff', '#5ce0d0', '#ff7f91', '#ff86bf']
 
 function PilotLabel({
   name,
@@ -22,9 +22,9 @@ function PilotLabel({
     canvas.height = 64
     const context = canvas.getContext('2d')
     if (context) {
-      context.fillStyle = '#14211de8'
+      context.fillStyle = '#0d1730e8'
       context.fillRect(0, 0, canvas.width, canvas.height)
-      context.fillStyle = charger ? '#f0c66f' : '#e5eee7'
+      context.fillStyle = charger ? '#ffd166' : '#edf2ff'
       context.font = '600 30px sans-serif'
       context.fillText(`${charger ? '★ ' : ''}${name}`, 12, 42, 230)
     }
@@ -68,10 +68,10 @@ function ReplayScene({
 
   return (
     <>
-      <color attach="background" args={['#101917']} />
+      <color attach="background" args={['#080f24']} />
       <ambientLight intensity={1.4} />
       <directionalLight position={[5, 10, 4]} intensity={2} />
-      <Grid args={[80, 80]} position={[0, -0.05, 0]} cellColor="#34443f" sectionColor="#68776d" fadeDistance={85} />
+      <Grid args={[80, 80]} position={[0, -0.05, 0]} cellColor="#2a3d63" sectionColor="#67c9ff" fadeDistance={85} />
       <OrbitControls makeDefault minDistance={8} maxDistance={90} />
       {paths.map(({ thermal, points, times, color }) => {
         const active = elapsed >= thermal.start - cluster.start

@@ -2,6 +2,8 @@
 
 A client-side flight-day analyzer for hang gliding and paragliding IGC tracklogs. Load several `.igc` files or a `.zip` archive to compare flight phases, shared thermals, and pilot rankings. Tracks are parsed and analyzed locally in your browser; the app does not upload flight data.
 
+The interface uses dark navy surfaces with bold pink actions, gold highlights, and sky-blue accents. Phase charts use sky blue for gliding, gold for searching, pink for steady climbing, and violet for weak lift; the chart legends show the same key.
+
 ## Run locally
 
 ```sh

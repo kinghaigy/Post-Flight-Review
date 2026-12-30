@@ -55,10 +55,10 @@ function PilotModal({ pilot, onClose }: { pilot: PilotDetails; onClose: () => vo
         <div className="barogram">
           <ResponsiveContainer width="100%" height={255}>
             <LineChart data={chartData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-              <CartesianGrid stroke="#26322e" vertical={false} />
-              <XAxis dataKey="time" minTickGap={50} tick={{ fill: '#84928b', fontSize: 10 }} />
-              <YAxis domain={[Math.floor(minAltitude / 100) * 100, Math.ceil((minAltitude + altitudeRange) / 100) * 100]} tick={{ fill: '#84928b', fontSize: 10 }} width={46} />
-              <Tooltip contentStyle={{ background: '#18221f', border: '1px solid #33413b', borderRadius: 8 }} />
+              <CartesianGrid stroke="var(--line)" vertical={false} />
+              <XAxis dataKey="time" minTickGap={50} tick={{ fill: 'var(--muted)', fontSize: 10 }} />
+              <YAxis domain={[Math.floor(minAltitude / 100) * 100, Math.ceil((minAltitude + altitudeRange) / 100) * 100]} tick={{ fill: 'var(--muted)', fontSize: 10 }} width={46} />
+              <Tooltip contentStyle={{ background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 8 }} />
               {phases.map((phase) => <Line key={phase} dataKey={phase} type="monotone" stroke={phaseColors[phase]} strokeWidth={1.8} dot={false} connectNulls isAnimationActive={false} />)}
             </LineChart>
           </ResponsiveContainer>

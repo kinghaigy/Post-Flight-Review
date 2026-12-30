@@ -80,8 +80,8 @@ export const phaseLabels: Record<FlightPhase, string> = {
 }
 
 export const phaseColors: Record<FlightPhase, string> = {
-  gliding: '#8492a6',
-  searching: '#e2ae56',
-  climbing: '#57c99b',
-  topping: '#e87979',
+  gliding: '#67c9ff',
+  searching: '#ffd166',
+  climbing: '#ff4fa0',
+  topping: '#b89aff',
 }
