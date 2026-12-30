@@ -26,7 +26,8 @@ function findThermalRanges(fixes: Fix[], settings: AnalysisSettings): Array<[num
       climb += fixes[cursor].climbRate * dt
       duration += dt
     }
-    return duration >= 15 && Math.abs(turn) >= 240 && climb / duration >= 0.15
+    const averageClimb = climb / duration
+    return duration >= 15 && (Math.abs(turn) >= 240 || averageClimb >= 0.5) && averageClimb >= 0.15
   })
 
   const ranges: Array<[number, number]> = []

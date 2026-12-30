@@ -116,6 +116,16 @@ describe('flight analysis and thermal attribution', () => {
     expect(analysis.thermals[0].centeringScore).toBeLessThanOrEqual(100)
   })
 
+  it('recognizes a sustained positive climb even without circling', () => {
+    const flight = thermalFlight('Straight climber')
+    flight.fixes.forEach((fix, index) => {
+      fix.turnRate = 0
+      fix.climbRate = 0.7
+      fix.altitude = index * 0.7
+    })
+    expect(analyzeFlight(flight, defaultSettings).thermals.length).toBeGreaterThan(0)
+  })
+
   it('credits all timely chargers and each charger for late joins', () => {
     const analyses = ['A', 'B', 'C'].map((pilot, index) => ({
       flight: { id: pilot, fileName: `${pilot}.igc`, pilot, date: '2025-06-01', fixes: [] },

@@ -79,7 +79,7 @@ function summarize(analyses: FlightAnalysis[]): PilotSummary[] {
   })
 }
 
-async function readFiles(files: File[]): Promise<Flight[]> {
+async function readFiles(files: File[]): Promise<{ flights: Flight[]; failures: string[] }> {
   const loaded: Flight[] = []
   const failures: string[] = []
   for (const file of files) {
@@ -98,13 +98,18 @@ async function readFiles(files: File[]): Promise<Flight[]> {
       } else {
         failures.push(`${file.name}: unsupported file type`)
       }
-      entries.forEach(({ name, text }) => loaded.push(parseIgc(text, name)))
+      for (const { name, text } of entries) {
+        try {
+          loaded.push(parseIgc(text, name))
+        } catch (error) {
+          failures.push(error instanceof Error ? error.message : `${name}: could not parse flight`)
+        }
+      }
     } catch (error) {
       failures.push(error instanceof Error ? error.message : `${file.name}: could not read file`)
     }
   }
-  if (failures.length) throw new Error(failures.join('\n'))
-  return loaded
+  return { flights: loaded, failures }
 }
 
 function SettingsPanel({
@@ -180,12 +185,15 @@ function App() {
     setBusy(true)
     setError('')
     try {
-      const loaded = await readFiles(files)
-      setFlights((current) => {
-        const existing = new Set(current.map((flight) => `${flight.fileName}-${flight.pilot}`))
-        return [...current, ...loaded.filter((flight) => !existing.has(`${flight.fileName}-${flight.pilot}`))]
-      })
-      setActiveTab('overview')
+      const { flights: loaded, failures } = await readFiles(files)
+      if (failures.length) setError(failures.join('\n'))
+      if (loaded.length) {
+        setFlights((current) => {
+          const existing = new Set(current.map((flight) => `${flight.fileName}-${flight.pilot}`))
+          return [...current, ...loaded.filter((flight) => !existing.has(`${flight.fileName}-${flight.pilot}`))]
+        })
+        setActiveTab('overview')
+      }
     } catch (issue) {
       setError(issue instanceof Error ? issue.message : 'Unable to read the selected files.')
     } finally {
