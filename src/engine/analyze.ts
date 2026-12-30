@@ -70,15 +70,15 @@ export function analyzeFlight(flight: Flight, settings: AnalysisSettings): Fligh
       offset > peakOffset && rate < peakClimb * settings.weakLiftThreshold / 100)
     if (toppingOffset < 0) toppingOffset = rates.length
     const steadyStart = start + Math.min(steadyOffset < 0 ? 0 : steadyOffset, toppingOffset)
-    const thermalStart = fixes[start].time
     const steadyTime = fixes[steadyStart].time
 
     let searchStart = start
     const searchWindow = Math.max(1, settings.searchTriggerWindow)
-    for (let index = start - 1; index >= 0 && fixes[index].time >= previousThermalEnd; index -= 1) {
+    for (let index = start - 1; index >= 0 && fixes[index].time > previousThermalEnd; index -= 1) {
       if (fixes[index].time < steadyTime - 180) break
       const earlier = fixes.findIndex((fix) => fix.time >= fixes[index].time - searchWindow)
-      if (earlier >= 0 && fixes[index].altitude - fixes[earlier].altitude >= 0) searchStart = index
+      if (earlier >= 0 && fixes[earlier].time >= previousThermalEnd
+        && fixes[index].altitude - fixes[earlier].altitude >= 0) searchStart = index
     }
     for (let index = searchStart; index < steadyStart; index += 1) fixes[index].phase = 'searching'
     for (let index = steadyStart; index <= end; index += 1) {
@@ -86,9 +86,8 @@ export function analyzeFlight(flight: Flight, settings: AnalysisSettings): Fligh
     }
     const intervalSeconds = fixes.slice(start, end + 1).reduce((sum, fix) => sum + fix.dt, 0)
     const averageClimb = fixes.slice(start, end + 1).reduce((sum, fix) => sum + fix.climbRate * fix.dt, 0) / intervalSeconds
-    const centeringStart = Math.max(start, fixes.findIndex((fix) =>
-      fix.time >= thermalStart + Math.max(1, settings.centeringWindow) - 1))
-    const centeringRates = rates.slice(Math.max(0, centeringStart - start))
+    const centeringRates = fixes.slice(start, end + 1).map((_, offset) =>
+      rollingAverage(fixes, start + offset, settings.centeringWindow))
     const amplitude = Math.max(...centeringRates) - Math.min(...centeringRates)
     const centeringScore = Math.max(0, Math.min(100, 100 / (1 + amplitude / Math.max(Math.abs(averageClimb), 0.1))))
     climbWeighted += averageClimb * intervalSeconds

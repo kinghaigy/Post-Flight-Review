@@ -82,6 +82,27 @@ describe('IGC parser', () => {
     ].join('\n')
     expect(parseIgc(content, 'pilot-flight.igc').pilot).toBe('pilot flight')
   })
+
+  it('uses real variable fix intervals for speed and climb rate', () => {
+    const latitude = encodedCoordinate(45, 2)
+    const content = [
+      igcRecord('120000', latitude, encodedCoordinate(7, 3), '01000', '01000'),
+      igcRecord('120002', latitude, encodedCoordinate(7.00006, 3), '01004', '01004'),
+      igcRecord('120005', latitude, encodedCoordinate(7.00015, 3), '01010', '01010'),
+    ].join('\n')
+    const flight = parseIgc(content, 'variable-intervals.igc')
+    expect(flight.fixes.map((fix) => fix.dt)).toEqual([2, 3, 0])
+    expect(flight.fixes.map((fix) => fix.climbRate)).toEqual([2, 2, 2])
+  })
+
+  it('accepts signed pressure altitudes', () => {
+    const latitude = encodedCoordinate(45, 2)
+    const content = [
+      igcRecord('120000', latitude, encodedCoordinate(7, 3), '-0020', '00100'),
+      igcRecord('120001', latitude, encodedCoordinate(7.00003, 3), '-0019', '00101'),
+    ].join('\n')
+    expect(parseIgc(content, 'below-sea-level.igc').fixes[0].altitude).toBe(-20)
+  })
 })
 
 describe('flight analysis and thermal attribution', () => {
@@ -114,5 +135,21 @@ describe('flight analysis and thermal attribution', () => {
       [0, 0, 0],
       [1, 1, 0],
     ])
+  })
+
+  it('keeps distant or different-day thermals in separate clusters', () => {
+    const first = makeThermal('first', 'A', 0)
+    const later = makeThermal('later', 'B', 7200)
+    const otherDay = { ...makeThermal('other-day', 'C', 30), date: '2025-06-02' }
+    const analyses = [first, later, otherDay].map((thermal) => ({
+      flight: { id: thermal.flightId, fileName: `${thermal.pilot}.igc`, pilot: thermal.pilot, date: thermal.date, fixes: [] },
+      thermals: [thermal],
+      durations: { gliding: 1, searching: 0, climbing: 0, topping: 0 },
+      percentages: { gliding: 100, searching: 0, climbing: 0, topping: 0 },
+      averageClimb: 0,
+      centeringScore: 0,
+      duration: 1,
+    }))
+    expect(clusterThermals(analyses, defaultSettings)).toHaveLength(3)
   })
 })

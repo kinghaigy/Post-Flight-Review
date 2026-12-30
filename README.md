@@ -1,32 +1,30 @@
-# React + TypeScript + Vite
+# Thermal · Flight Review
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+A client-side flight-day analyzer for hang gliding and paragliding IGC tracklogs. Load several `.igc` files or a `.zip` archive to compare flight phases, shared thermals, and pilot rankings. Tracks are parsed and analyzed locally in your browser; the app does not upload flight data.
 
-Currently, two official plugins are available:
+## Run locally
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```sh
+npm install
+npm run dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Drop one or more IGC files or ZIP archives onto the dashboard, or use **Add flights**. ZIP archives are searched for `.igc` files. The analysis settings recalculate phase metrics and thermal attribution immediately. Select a pilot for a flight barogram, or select a thermal to inspect its participants and open the 3D replay.
+
+## Analysis
+
+The IGC parser reads pilot/date headers and B records, prefers non-zero pressure altitude, falls back to GPS altitude, derives speed/course/turn/climb rates using the recorded time intervals, and trims stationary periods. Thermal phases, climb and centering metrics, spatial/time clusters, charger windows, and pimp-to-charger counts are calculated in `src/engine/`.
+
+The map uses tracklog coordinates directly and does not load third-party tiles. The 3D view replays track points at the selected speed. All analysis is performed locally.
+
+## Checks
+
+```sh
+npm test
+npm run lint
+npm run build
+```
+
+## GitHub Pages
+
+The Vite build uses a relative asset base for static hosting. The workflow in `.github/workflows/deploy.yml` builds and publishes the `dist/` directory to GitHub Pages on pushes to `main` and supports manual runs.

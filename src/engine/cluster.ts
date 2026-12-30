@@ -39,8 +39,9 @@ export function clusterThermals(analyses: FlightAnalysis[], settings: AnalysisSe
     const cluster = clusters.find((candidate) =>
       candidate.date === thermal.date
       && distanceMeters(candidate, thermal) <= settings.clusterRadius
-      && (thermal.start <= candidate.end && thermal.end >= candidate.start
-        || Math.abs(thermal.start - candidate.start) <= 600))
+      && candidate.thermals.some((existing) =>
+        thermal.start <= existing.end && thermal.end >= existing.start
+        || Math.abs(thermal.start - existing.start) <= 600))
     if (cluster) {
       cluster.thermals.push(thermal)
       cluster.start = Math.min(cluster.start, thermal.start)
@@ -94,7 +95,7 @@ export function rankPilots(analyses: FlightAnalysis[], clusters: ThermalCluster[
     cluster.chargers.forEach((pilot) => {
       const ranking = get(pilot)
       ranking.found += 1
-      if (cluster.thermals.length === 1) ranking.solo += 1
+      if (new Set(cluster.thermals.map((thermal) => thermal.pilot)).size === 1) ranking.solo += 1
       else ranking.shared += 1
     })
     cluster.pimps.forEach((pilot) => {
